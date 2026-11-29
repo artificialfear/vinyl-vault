@@ -34,8 +34,12 @@ window.VV_CONFIG = { API_URL: 'https://script.google.com/macros/s/…/exec' };
 Then run `python3 stamp.py`, commit, and push. (Claude does this step if you send the URL.)
 
 ## 5. Share with family
-Send them **https://artificialfear.github.io/vinyl-vault/** and the passcode. Each person taps **Add me** the first time. Their phone remembers them after that.
+Open the site, enter the passcode once, then tap **Invite family** (in My Crate, or on the pick-your-name screen) and copy the link. It looks like `https://artificialfear.github.io/vinyl-vault/?code=…`.
+
+Text that link to family. Opening it signs their device in automatically, so nobody types a passcode. They pick their name or tap **Add me**, and their phone remembers them after that.
+
+The link contains the passcode, so only send it to family.
 
 - **Add to home screen:** in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.
-- **Changing the passcode:** edit `FAMILY_CODE` in Script Properties. Everyone gets asked for the new one on their next action. No redeploy needed.
+- **Changing the passcode:** edit `FAMILY_CODE` in Script Properties, then send a fresh invite link. Old links and saved devices stop working on their next action. No redeploy needed.
 - **Backups:** the Sheet *is* the database, so Google's version history (File → Version history) covers you. Each person can also use **Export CSV** on their crate.

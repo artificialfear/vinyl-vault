@@ -15,6 +15,7 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - Adding: Discogs search (vinyl-filtered, specific pressings) → release details autofill (cover, label, cat #, tracklist, lowest listing price). Manual entry always available.
 - Fields: condition grades (Goldmine M…P plus Sealed/Generic/No Cover), price paid, est. value (Discogs lowest current listing, editable), listening log (spins + lastPlayed + Plays tab), shelf/crate.
 - Access: one family passcode, checked server-side. No per-person PINs, so identity is honor-system (whoever has the code can pick any name).
+- Magic link (1.1.0): `?code=` on the URL is saved to localStorage as `vv.code` and removed from the address bar with history.replaceState before anything renders. A bad code falls through to the normal authError, which clears it and shows the gate. The "Invite family" modal builds the link from the saved code (Copy, plus Share on phones). Mat decided to keep the passcode rather than drop it, because the API URL sits in the public repo.
 
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.

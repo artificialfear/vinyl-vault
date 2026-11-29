@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '1.1.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -19,6 +19,18 @@
     set: function (k, v) { try { localStorage.setItem('vv.' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
     del: function (k) { try { localStorage.removeItem('vv.' + k); } catch (e) { /* ignore */ } }
   };
+
+  // Magic link: ?code=… saves the family passcode on this device, then is removed from the address bar.
+  (function takeCodeFromUrl() {
+    var params;
+    try { params = new URLSearchParams(location.search); } catch (e) { return; }
+    var linkCode = (params.get('code') || '').trim();
+    if (!params.has('code')) return;
+    if (linkCode) store.set('code', linkCode);
+    params.delete('code');
+    var qs = params.toString();
+    try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash); } catch (e) { /* ignore */ }
+  })();
 
   var state = {
     code: store.get('code', ''),
@@ -253,7 +265,9 @@
       h('div', { class: 'form-section', text: 'New to the vault?' }),
       form,
       h('div', { style: 'height:14px' }),
-      h('button', { class: 'btn ghost small', type: 'button', text: 'Sign out of this device', onclick: signOut }));
+      h('div', { class: 'row', style: 'justify-content:center' },
+        h('button', { class: 'btn ghost small', type: 'button', text: 'Invite family', onclick: openInvite }),
+        h('button', { class: 'btn ghost small', type: 'button', text: 'Sign out of this device', onclick: signOut })));
   }
 
   function pickMe(name) {
@@ -332,7 +346,8 @@
       shelves.length ? shelfSel : null,
       sortSelect(state.mine.sort, function (v) { state.mine.sort = v; store.set('sortMine', v); drawGrid(); }),
       h('button', { class: 'btn', type: 'button', text: '⟳', title: 'Refresh', 'aria-label': 'Refresh', onclick: function () { loadAll().then(function () { toast('Up to date'); }); } }),
-      h('button', { class: 'btn', type: 'button', text: 'Export CSV', onclick: exportCsv, disabled: !mine.length })));
+      h('button', { class: 'btn', type: 'button', text: 'Export CSV', onclick: exportCsv, disabled: !mine.length }),
+      h('button', { class: 'btn', type: 'button', text: 'Invite family', onclick: openInvite })));
     wrap.appendChild(grid);
 
     function drawGrid() {
@@ -691,6 +706,44 @@
 
     showModal(form);
     setTimeout(function () { (data.artist ? f.mediaGrade : f.artist).focus(); }, 50);
+  }
+
+  /* ---------------- Invite link ---------------- */
+
+  function inviteLink() {
+    return location.origin + location.pathname + '?code=' + encodeURIComponent(state.code);
+  }
+
+  function openInvite() {
+    var link = inviteLink();
+    var input = h('input', { readonly: true, 'aria-label': 'Invite link' });
+    input.value = link;
+    input.addEventListener('focus', function () { input.select(); });
+    var copyBtn = h('button', { class: 'btn primary', type: 'button', text: 'Copy link' });
+    copyBtn.addEventListener('click', function () {
+      function done() { copyBtn.textContent = 'Copied!'; toast('Invite link copied'); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(done, function () { input.focus(); input.select(); toast('Press and hold the link to copy it.'); });
+      } else {
+        input.focus(); input.select();
+        try { if (document.execCommand('copy')) done(); } catch (e) { toast('Press and hold the link to copy it.'); }
+      }
+    });
+    var actions = h('div', { class: 'actions' }, copyBtn);
+    if (navigator.share) {
+      actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Share…', onclick: function () {
+        navigator.share({ title: 'Vinyl Vault', text: 'Our family vinyl collection. Tap to get in:', url: link }).catch(function () { /* cancelled */ });
+      } }));
+    }
+    actions.appendChild(h('button', { class: 'btn ghost', type: 'button', text: 'Close', onclick: closeModal }));
+    showModal(h('div', null,
+      h('div', { class: 'modal-head' },
+        h('h2', { text: 'Invite family' }),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
+      h('p', { class: 'muted', style: 'margin-top:0', text: 'Text this link to family. Opening it signs their device in automatically, so they never type the passcode. Then they pick their name or tap \u201cAdd me.\u201d' }),
+      input,
+      h('p', { class: 'muted small', text: 'The link contains the passcode, so only send it to family. If it ever leaks, change FAMILY_CODE in the Apps Script settings and send a new link.' }),
+      actions));
   }
 
   /* ---------------- CSV export ---------------- */

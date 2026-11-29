@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.0 — 2026-11-28
+- Invite links: tap "Invite family" to copy a link that signs family members in automatically, so nobody types the passcode.
+
 ## 1.0.0 — 2026-11-28
 - First release: family passcode, pick-your-name, My Crate with stats, search, shelf filter and sorting.
 - Family tab: browse anyone's crate, plus "who has it?" search across everyone.
