@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0 — 2026-11-28
+- Undo a spin: after tapping "Spin it," an Undo button appears for 10 seconds.
+- Fixed: messages (including errors) were hidden behind an open record.
+
 ## 1.1.0 — 2026-11-28
 - Invite links: tap "Invite family" to copy a link that signs family members in automatically, so nobody types the passcode.
 

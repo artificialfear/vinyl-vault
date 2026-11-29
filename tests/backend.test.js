@@ -232,6 +232,30 @@ test('spin increments, sets lastPlayed, logs to Plays', () => {
   assert.strictEqual(ctx.ss.getSheetByName('Plays')._data.length, 3);
 });
 
+test('unspin removes the latest play and restores previous lastPlayed', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  const id = addRec(ctx, 'Mat', { artist: 'Ghost', title: 'Meliora' }).record.id;
+  const other = addRec(ctx, 'Mat', { artist: 'Tool', title: 'Lateralus' }).record.id;
+  const first = call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id }).record.lastPlayed;
+  call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id: other });
+  const plays = ctx.ss.getSheetByName('Plays')._data;
+  plays[1][2] = '2026-01-01T00:00:00.000Z'; // make the first spin clearly older
+  call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id });
+  assert.strictEqual(plays.length, 4);
+  assert.match(call(ctx, { code: CODE, action: 'unspin', owner: 'Chris', id }).error, /own records/);
+  const out = call(ctx, { code: CODE, action: 'unspin', owner: 'Mat', id });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.record.spins, 1);
+  assert.strictEqual(out.record.lastPlayed, '2026-01-01T00:00:00.000Z');
+  assert.strictEqual(plays.length, 3);
+  assert.ok(plays.some(r => r[0] === other), 'other record\'s play untouched');
+  const again = call(ctx, { code: CODE, action: 'unspin', owner: 'Mat', id });
+  assert.strictEqual(again.record.spins, 0);
+  assert.strictEqual(again.record.lastPlayed, '');
+  assert.match(call(ctx, { code: CODE, action: 'unspin', owner: 'Mat', id }).error, /no spin to undo/);
+  void first;
+});
+
 test('delete: owner only, removes the right row', () => {
   const ctx = withMembers(env(), 'Mat', 'Chris');
   const a = addRec(ctx, 'Mat', { artist: 'A', title: 'One' }).record.id;

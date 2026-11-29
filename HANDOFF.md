@@ -17,6 +17,8 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - Access: one family passcode, checked server-side. No per-person PINs, so identity is honor-system (whoever has the code can pick any name).
 - Magic link (1.1.0): `?code=` on the URL is saved to localStorage as `vv.code` and removed from the address bar with history.replaceState before anything renders. A bad code falls through to the normal authError, which clears it and shows the gate. The "Invite family" modal builds the link from the saved code (Copy, plus Share on phones). Mat decided to keep the passcode rather than drop it, because the API URL sits in the public repo.
 
+- Undo spin (1.2.0): backend action `unspin` deletes the record's latest Plays row (matching id + owner), decrements spins (floor 0) and restores lastPlayed from the previous play. The toast moves inside the open <dialog>, because the top layer sits above any z-index.
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.

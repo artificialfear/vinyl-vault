@@ -203,6 +203,13 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 }
 #toast.show { transform: translateX(-50%) translateY(0); }
 #toast.error { background: var(--danger); color: #fff; }
+#toast { display: flex; align-items: center; gap: 14px; width: max-content; }
+#toast span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast-btn {
+  border: 0; background: transparent; color: var(--accent); font-weight: 800; text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 4px; min-height: 32px;
+}
+[data-theme="light"] .toast-btn { color: #ffb38f; }
 
 .spinner { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

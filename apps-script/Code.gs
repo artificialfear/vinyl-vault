@@ -14,7 +14,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.0.0';
+var VV_VERSION = '1.2.0';
 
 var SHEETS = {
   records: {
@@ -86,6 +86,8 @@ function handle_(req) {
       return withLock_(function () { return deleteRecord_(req.owner, req.id); });
     case 'spin':
       return withLock_(function () { return spinRecord_(req.owner, req.id); });
+    case 'unspin':
+      return withLock_(function () { return unspinRecord_(req.owner, req.id); });
     case 'discogsSearch':
       return { ok: true, results: discogsSearch_(req.q) };
     case 'discogsRelease':
@@ -263,6 +265,35 @@ function spinRecord_(owner, id) {
   rec.updatedAt = now;
   writeRecordRow_(found.rowIndex, rec);
   sheet_('plays').appendRow([id, owner, now]);
+  return { ok: true, record: normalizeRecord_(rec) };
+}
+
+/** Undo the most recent spin of a record: drop its latest Plays row and roll back count + lastPlayed. */
+function unspinRecord_(owner, id) {
+  owner = requireMember_(owner);
+  var found = findRecordRow_(id);
+  if (found.record.owner !== owner) throw new Error('You can only change spins on your own records.');
+  var plays = sheet_('plays');
+  var values = plays.getDataRange().getValues();
+  var lastRow = -1;
+  var previous = '';
+  for (var i = values.length - 1; i >= 1; i--) {
+    if (String(values[i][0]) === String(id) && unescape_(values[i][1]) === owner) {
+      if (lastRow === -1) {
+        lastRow = i + 1;
+      } else {
+        previous = values[i][2] instanceof Date ? values[i][2].toISOString() : String(values[i][2] || '');
+        break;
+      }
+    }
+  }
+  if (lastRow === -1) throw new Error('There is no spin to undo.');
+  plays.deleteRow(lastRow);
+  var rec = found.record;
+  rec.spins = Math.max(0, (Number(rec.spins) || 0) - 1);
+  rec.lastPlayed = previous;
+  rec.updatedAt = nowIso_();
+  writeRecordRow_(found.rowIndex, rec);
   return { ok: true, record: normalizeRecord_(rec) };
 }
 

@@ -70,6 +70,9 @@ def handle(body):
     if a == 'spin':
         r = next(x for x in DB['records'] if x['id'] == body['id'])
         r['spins'] += 1; r['lastPlayed'] = now(); return {'ok': True, 'record': r}
+    if a == 'unspin':
+        r = next(x for x in DB['records'] if x['id'] == body['id'])
+        r['spins'] = max(0, r['spins'] - 1); return {'ok': True, 'record': r}
     if a == 'delete':
         DB['records'] = [x for x in DB['records'] if x['id'] != body['id']]; return {'ok': True}
     return {'ok': False, 'error': 'unhandled ' + str(a)}
@@ -147,6 +150,10 @@ def main():
             page.click('text=▶ Spin it')
             page.wait_for_selector('text=Spin logged')
             check('8 ·' in page.inner_text('dialog'), 'spin count incremented to 8')
+            if label == 'mobile': page.screenshot(path=os.path.join(SHOTS, '10-undo-toast.png'))
+            page.click('#toast .toast-btn')
+            page.wait_for_selector('text=Spin undone')
+            check('7 ·' in page.inner_text('dialog'), 'undo restores spin count to 7')
             page.click('dialog [aria-label=Close]')
 
             # Duplicate note on Meliora

@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.1.0';
+  var APP_VERSION = '1.2.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -76,12 +76,24 @@
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
   function safeUrl(u) { return /^https:\/\//i.test(String(u || '')) ? String(u) : ''; }
 
-  function toast(msg, isError) {
+  /** Show a message. Optional action = { label, fn } adds a button and keeps the toast up for 10 s. */
+  function toast(msg, isError, action) {
     var t = document.getElementById('toast');
-    t.textContent = msg;
+    // An open <dialog> sits in the browser's top layer, above any z-index, so the toast has to live inside it.
+    var host = modal.open ? modal : document.body;
+    if (t.parentNode !== host) host.appendChild(t);
+    clear(t);
+    t.appendChild(h('span', { text: msg }));
+    if (action) {
+      t.appendChild(h('button', { type: 'button', class: 'toast-btn', text: action.label, onclick: function () {
+        t.className = '';
+        clearTimeout(toast._t);
+        action.fn();
+      } }));
+    }
     t.className = 'show' + (isError ? ' error' : '');
     clearTimeout(toast._t);
-    toast._t = setTimeout(function () { t.className = ''; }, isError ? 4500 : 2500);
+    toast._t = setTimeout(function () { t.className = ''; }, action ? 10000 : (isError ? 4500 : 2500));
   }
 
   function money(n) {
@@ -542,7 +554,11 @@
     modalBody.appendChild(content);
     if (!modal.open) { if (modal.showModal) modal.showModal(); else modal.setAttribute('open', ''); }
   }
-  function closeModal() { if (modal.open) { if (modal.close) modal.close(); else modal.removeAttribute('open'); } }
+  function closeModal() {
+    state.openId = null;
+    var t = document.getElementById('toast');
+    if (t.parentNode === modal) document.body.appendChild(t);
+    if (modal.open) { if (modal.close) modal.close(); else modal.removeAttribute('open'); } }
   modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
 
   function findRec(id) { return state.records.filter(function (r) { return r.id === id; })[0]; }
@@ -551,6 +567,7 @@
     var r = findRec(id);
     if (!r) return;
     var mine = r.owner === state.me;
+    state.openId = id;
     var kv = h('dl', { class: 'kv' });
     function row(k, v) { if (v === '' || v === null || v === undefined) return; kv.appendChild(h('dt', { text: k })); kv.appendChild(h('dd', { text: String(v) })); }
     if (!mine) row('Owner', r.owner);
@@ -577,7 +594,9 @@
       spinBtn.addEventListener('click', function () {
         spinBtn.disabled = true;
         api('spin', { owner: state.me, id: r.id }).then(function (out) {
-          upsertLocal(out.record); toast('Spin logged. Enjoy!'); openDetail(r.id); render();
+          upsertLocal(out.record);
+          toast('Spin logged. Enjoy!', false, { label: 'Undo', fn: function () { undoSpin(r.id); } });
+          openDetail(r.id); render();
         }).catch(function (err) { toast(err.message, true); spinBtn.disabled = false; });
       });
       actions.appendChild(spinBtn);
@@ -620,6 +639,15 @@
         return h('li', null, h('span', { class: 'pos', text: t.position }), h('span', { text: t.title }), h('span', { class: 'dur', text: t.duration }));
       })) : null,
       actions));
+  }
+
+  function undoSpin(id) {
+    api('unspin', { owner: state.me, id: id }).then(function (out) {
+      upsertLocal(out.record);
+      toast('Spin undone');
+      if (state.openId === id && modal.open) openDetail(id);
+      render();
+    }).catch(function (err) { toast(err.message, true); });
   }
 
   function parseTracks(s) {
