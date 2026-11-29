@@ -25,6 +25,14 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - Client throttles Discogs calls to ~1/sec (limit 60/min per token) and waits 30 s and retries once on "busy". Collection import caps at 30 pages (3,000 records).
 - Toasts move inside the open <dialog> (showModal/closeModal/'close' event), so Undo stays tappable over the scanner.
 
+- Themes (1.4.0), decided with Mat 2026-11-29: a picker with all five new themes (VHS Rental, 70s Hi-Fi, Crate Digger, Mixtape, Synthwave), added alongside Classic dark/light, at full intensity. Per device in localStorage `vv.theme`. An inline script in <head> sets data-theme before CSS paints (no flash).
+  - `themes.css` holds everything theme-specific; styles.css has the Classic look plus hooks (--font-body/--font-display/--font-ui/--font-num, .price-sticker, .rec-badge, .fx layers). THEMES in app.js sets the copy per theme (T(key)), counter padding, glitch, REC, and Now Playing kind (vhs | hifi | turntable | cassette | synth).
+  - Fonts are bundled in /fonts (OFL/Apache, licenses in fonts/licenses): VT323, Bungee, Monoton, Righteous, Permanent Marker, Special Elite, Caveat 700, DSEG7/DSEG14.
+  - Hi-Fi gotcha: light aluminum panels sit on dark wood, so the root --text/--muted are light, and every panel selector resets them to dark. Add new panel-like components to that list.
+  - Contrast-checked to 4.5:1 for body text in every theme (script in session history; the only exception is the Crate wordmark, which is large text at 3.4:1).
+  - Gemini art not in yet. Mat has prompts for: app icon (record sliding out of a VHS case), alternate icon (cassette with record reels), NO SIGNAL TV illustration, blank VHS-label placeholder cover, 1200x630 link-preview banner. When they arrive: cut the background, make favicon/apple-touch/512 icons, add og:image + og tags.
+- `tests/ui_theme_test.py`: picker, every theme × desktop/mobile (crate, detail, Now Playing, family, add, empty), reduced motion, and a guard that themes.css actually loads (it once silently didn't).
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.

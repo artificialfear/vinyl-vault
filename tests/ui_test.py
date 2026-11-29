@@ -147,12 +147,14 @@ def main():
             check('The Grudge' in page.inner_text('dialog'), 'detail shows tracklist')
             page.wait_for_timeout(200)
             page.screenshot(path=os.path.join(SHOTS, '04-detail-%s.png' % label))
-            page.click('text=▶ Spin it')
-            page.wait_for_selector('text=Spin logged')
-            check('8 ·' in page.inner_text('dialog'), 'spin count incremented to 8')
-            if label == 'mobile': page.screenshot(path=os.path.join(SHOTS, '10-undo-toast.png'))
-            page.click('#toast .toast-btn')
+            page.click('dialog .spin-btn')
+            page.wait_for_selector('#nowPlaying[open] .np-turntable')
+            check('Spin #8' in page.inner_text('#nowPlaying'), 'Now Playing shows spin #8')
+            if label == 'mobile': page.screenshot(path=os.path.join(SHOTS, '10-now-playing.png'))
+            page.locator('#nowPlaying .np-actions .btn').nth(1).click()
             page.wait_for_selector('text=Spin undone')
+            page.click('.card:has-text("Lateralus")')
+            page.wait_for_selector('dialog[open] .tracklist')
             check('7 ·' in page.inner_text('dialog'), 'undo restores spin count to 7')
             page.click('dialog [aria-label=Close]')
 
@@ -204,11 +206,12 @@ def main():
                 page.wait_for_selector('text=Record removed')
                 check(page.locator('.card').count() == 4, 'delete removes record')
 
-                # Light theme
+                # Light theme via the picker
                 page.click('#themeBtn')
+                page.click('.theme-card:has-text("Classic Light")')
+                page.click('dialog[open] [aria-label=Close]')
                 page.wait_for_timeout(200)
                 page.screenshot(path=os.path.join(SHOTS, '08-light.png'), full_page=True)
-                page.click('#themeBtn')
             ctx.close()
 
         print('magic link')

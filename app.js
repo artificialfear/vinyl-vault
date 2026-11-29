@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.3.0';
+  var APP_VERSION = '1.4.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -179,6 +179,7 @@
   /* ---------------- Routing / top level ---------------- */
 
   function setView(v) {
+    if (state.view !== v) glitch();
     state.view = v;
     Array.prototype.forEach.call(document.querySelectorAll('#tabs .tab'), function (b) {
       b.classList.toggle('active', b.getAttribute('data-view') === v);
@@ -196,7 +197,7 @@
     if (!state.code) { tabs.hidden = true; chip.hidden = true; app.appendChild(renderGate()); return; }
     if (!state.loaded) {
       tabs.hidden = true; chip.hidden = true;
-      app.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Loading the crates…'));
+      app.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), T('loading')));
       return;
     }
     if (!state.me) { tabs.hidden = true; chip.hidden = true; app.appendChild(renderWhoAreYou()); return; }
@@ -343,10 +344,10 @@
     var spins = 0, paid = 0, value = 0;
     mine.forEach(function (r) { spins += Number(r.spins) || 0; paid += Number(r.pricePaid) || 0; value += Number(r.estValue) || 0; });
     wrap.appendChild(h('div', { class: 'stats' },
-      stat(mine.length, mine.length === 1 ? 'record' : 'records'),
-      stat(spins, 'total spins'),
-      stat(moneyShort(paid), 'paid'),
-      stat(moneyShort(value), 'est. value')));
+      stat(counterEl(mine.length), mine.length === 1 ? T('countLabel').replace(/s(\b| )/, '$1') : T('countLabel'), 'stat-count'),
+      stat(spins, 'total spins', 'stat-spins'),
+      stat(moneyShort(paid), 'paid', 'stat-paid'),
+      stat(moneyShort(value), 'est. value', 'stat-value')));
 
     var shelves = uniqueShelves(mine);
     var grid = h('div');
@@ -366,7 +367,7 @@
       clear(grid);
       var list = mine.filter(function (r) { return matches(r, state.mine.q) && (!state.mine.shelf || r.shelf === state.mine.shelf); });
       if (!mine.length) {
-        grid.appendChild(h('div', { class: 'empty' }, h('b', { text: 'Your crate is empty' }), 'Tap “+ Add” to search, scan a barcode, or import a whole list.',
+        grid.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), T('emptyBody'),
           h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'button', text: '+ Add a record', onclick: function () { setView('add'); } }))));
         return;
       }
@@ -379,7 +380,9 @@
     return wrap;
   }
 
-  function stat(big, label) { return h('div', { class: 'stat' }, h('b', { text: String(big) }), h('span', { text: label })); }
+  function stat(big, label, cls) {
+    return h('div', { class: 'stat' + (cls ? ' ' + cls : '') }, big instanceof Node ? big : h('b', { text: String(big) }), h('span', { text: label }));
+  }
 
   function uniqueShelves(list) {
     var seen = {};
@@ -405,10 +408,13 @@
     if (showOwner) tags.push(h('span', { class: 'tag owner', style: 'background:' + cssColor(memberColor(r.owner)), text: r.owner }));
     if (r.year) tags.push(h('span', { class: 'tag', text: r.year }));
     if (r.mediaGrade) tags.push(h('span', { class: 'tag', text: r.mediaGrade }));
-    if (!showOwner && r.shelf) tags.push(h('span', { class: 'tag', text: r.shelf }));
+    if (!showOwner && r.shelf) tags.push(h('span', { class: 'tag shelf', text: r.shelf }));
     if (!showOwner && Number(r.spins)) tags.push(h('span', { class: 'tag', text: r.spins + ' spin' + (Number(r.spins) === 1 ? '' : 's') }));
+    var cover = coverEl(r.coverUrl);
+    // Price sticker: only shown by themes that style it (VHS Rental, Crate Digger).
+    if (r.pricePaid !== '' && r.pricePaid !== null && r.pricePaid !== undefined) cover.appendChild(h('span', { class: 'price-sticker', 'aria-hidden': 'true', text: moneyShort(r.pricePaid) }));
     return h('button', { type: 'button', class: 'card', onclick: function () { openDetail(r.id); } },
-      coverEl(r.coverUrl),
+      cover,
       h('div', { class: 'meta' },
         h('div', { class: 't', text: r.title }),
         h('div', { class: 'a', text: r.artist }),
@@ -442,7 +448,7 @@
       var list = state.records.filter(function (r) {
         return (!state.family.member || r.owner === state.family.member) && matches(r, state.family.q);
       });
-      if (!state.records.length) { grid.appendChild(h('div', { class: 'empty' }, h('b', { text: 'No records yet' }), 'Once anyone adds a record, it shows up here.')); return; }
+      if (!state.records.length) { grid.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('familyEmptyTitle') }), 'Once anyone adds a record, it shows up here.')); return; }
       if (!list.length) {
         grid.appendChild(h('div', { class: 'empty' }, h('b', { text: 'Nobody has that one' }),
           state.family.q ? 'No one in the family owns a record matching “' + state.family.q + '”.' : 'This crate is empty.'));
@@ -479,7 +485,7 @@
     if (!state.discogs && A.method !== 'import') A.method = 'import';
     var wrap = h('div', { class: 'add-wrap' });
     wrap.appendChild(h('div', { class: 'add-head' },
-      h('h2', { text: 'Add records' }),
+      h('h2', null, T('addTitle'), theme().rec ? h('span', { class: 'rec-badge', 'aria-hidden': 'true', text: '● REC' }) : null),
       h('label', { class: 'switch', title: 'Tap a result to add it instantly with your default shelf and grades' },
         (function () {
           var cb = h('input', { type: 'checkbox', 'aria-label': 'Quick-add mode' });
@@ -1210,13 +1216,14 @@
 
     var actions = h('div', { class: 'actions' });
     if (mine) {
-      var spinBtn = h('button', { class: 'btn primary', type: 'button', text: '▶ Spin it' });
+      var spinBtn = h('button', { class: 'btn primary spin-btn', type: 'button', text: T('spin') });
       spinBtn.addEventListener('click', function () {
         spinBtn.disabled = true;
         api('spin', { owner: state.me, id: r.id }).then(function (out) {
           upsertLocal(out.record);
-          toast('Spin logged. Enjoy!', false, { label: 'Undo', fn: function () { undoSpin(r.id); } });
-          openDetail(r.id); render();
+          closeModal();
+          render();
+          openNowPlaying(out.record);
         }).catch(function (err) { toast(err.message, true); spinBtn.disabled = false; });
       });
       actions.appendChild(spinBtn);
@@ -1413,19 +1420,229 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 
-  /* ---------------- Theme + wiring ---------------- */
+  /* ---------------- Themes ---------------- */
+
+  var COPY = {
+    spin: '▶ Spin it', undo: 'Undo', loading: 'Loading the crates…', emptyTitle: 'Your crate is empty',
+    emptyBody: 'Tap “+ Add” to search, scan a barcode, or import a whole list.', nowPlaying: 'Now playing', done: 'Done',
+    familyEmptyTitle: 'No records yet', addTitle: 'Add records', countLabel: 'records'
+  };
+
+  var THEMES = {
+    dark: { name: 'Classic Dark', desc: 'The original: warm and simple.', color: '#16130f', swatch: ['#16130f', '#211d18', '#e4572e', '#f3ece0'], np: 'turntable', copy: {} },
+    light: { name: 'Classic Light', desc: 'The original, on cream paper.', color: '#f6f1e7', swatch: ['#f6f1e7', '#fffaf2', '#c8431f', '#221d17'], np: 'turntable', copy: {} },
+    vhs: {
+      name: 'VHS Rental', desc: 'Late-night video store. Scanlines, tracking glitches, Be Kind Rewind.', color: '#120B2E',
+      swatch: ['#120B2E', '#FF2E88', '#00E5FF', '#FF8A00'], counter: 4, glitch: true, rec: true, np: 'vhs',
+      copy: { spin: '▶ PLAY', undo: '◀◀ REWIND (UNDO)', loading: 'TRACKING…', emptyTitle: 'NO SIGNAL', emptyBody: 'Nothing on the shelves yet. Hit “+ Add” to stock the store.',
+        nowPlaying: 'PLAY ▶', done: 'STOP ■', familyEmptyTitle: 'NO SIGNAL', addTitle: 'New arrivals', countLabel: 'tapes on the shelf' }
+    },
+    hifi: {
+      name: '70s Hi-Fi', desc: 'Brushed aluminum receiver with amber displays and VU meters.', color: '#2a1a10',
+      swatch: ['#2a1a10', '#d6d8da', '#ffb000', '#1a1a1a'], counter: 4, np: 'hifi',
+      copy: { spin: '▶ PLAY', undo: '◀◀ UNDO', loading: 'Warming up the tubes…', emptyTitle: 'NO INPUT', emptyBody: 'The receiver is on but nothing is connected. Tap “+ Add” to patch in a record.',
+        nowPlaying: 'NOW PLAYING', done: '■ STOP', familyEmptyTitle: 'NO INPUT', addTitle: 'Input select', countLabel: 'records' }
+    },
+    crate: {
+      name: 'Crate Digger', desc: 'Dusty record store: kraft paper, marker dividers, price stickers.', color: '#c8a979',
+      swatch: ['#c8a979', '#e9d9b9', '#c0392b', '#2b1d10'], np: 'turntable',
+      copy: { spin: 'Drop the needle', undo: 'Lift the needle (undo)', loading: 'Digging through the crates…', emptyTitle: 'Empty crate',
+        emptyBody: 'Nothing to dig through yet. Tap “+ Add” to fill it up.', nowPlaying: 'On the turntable', done: 'Done', familyEmptyTitle: 'Empty crates', addTitle: 'New finds', countLabel: 'records in the crate' }
+    },
+    mixtape: {
+      name: 'Mixtape', desc: 'Handwritten J-cards, masking tape and spinning cassette reels.', color: '#f3efe6',
+      swatch: ['#f3efe6', '#fffdf7', '#2f5bea', '#d7263d'], counter: 4, rec: true, np: 'cassette',
+      copy: { spin: '▶ Press play', undo: '⏏ Eject (undo)', loading: 'Rewinding the tape…', emptyTitle: 'Blank tape',
+        emptyBody: 'Side A is empty. Tap “+ Add” to start recording.', nowPlaying: 'Side A', done: '■ Stop', familyEmptyTitle: 'Blank tapes', addTitle: 'Record a track', countLabel: 'tracks on the tape' }
+    },
+    synthwave: {
+      name: 'Synthwave', desc: 'Neon grid sunset, chrome and glow.', color: '#0d0221',
+      swatch: ['#0d0221', '#ff2a6d', '#05d9e8', '#f9c80e'], glitch: true, np: 'synth',
+      copy: { spin: '▶ PLAY', undo: 'Undo', loading: 'Booting up…', emptyTitle: 'Grid offline', emptyBody: 'No signal on the grid. Tap “+ Add” to light it up.',
+        nowPlaying: 'Now playing', done: 'Done', familyEmptyTitle: 'Grid offline', addTitle: 'Add records', countLabel: 'records' }
+    }
+  };
+  var THEME_ORDER = ['vhs', 'hifi', 'crate', 'mixtape', 'synthwave', 'dark', 'light'];
+
+  function themeId() { var t = document.documentElement.getAttribute('data-theme'); return THEMES[t] ? t : 'dark'; }
+  function theme() { return THEMES[themeId()]; }
+  function T(key) { var c = theme().copy; return c[key] !== undefined ? c[key] : COPY[key]; }
+  function reducedMotion() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
 
   function applyTheme(t) {
+    if (!THEMES[t]) t = 'dark';
     document.documentElement.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'light' ? '#f6f1e7' : '#16130f');
-    document.getElementById('themeBtn').textContent = t === 'light' ? '☾' : '☀';
+    if (meta) meta.setAttribute('content', THEMES[t].color);
   }
+
+  function setTheme(t) {
+    store.set('theme', t);
+    applyTheme(t);
+    glitch();
+    render();
+  }
+
+  function glitch() {
+    if (!theme().glitch || reducedMotion()) return;
+    document.body.classList.remove('glitching');
+    void document.body.offsetWidth; // restart the animation
+    document.body.classList.add('glitching');
+    clearTimeout(glitch._t);
+    glitch._t = setTimeout(function () { document.body.classList.remove('glitching'); }, 380);
+  }
+
+  function openThemePicker() {
+    var grid = h('div', { class: 'theme-grid' });
+    function draw() {
+      clear(grid);
+      THEME_ORDER.forEach(function (id) {
+        var th = THEMES[id];
+        var btn = h('button', { type: 'button', class: 'theme-card' + (id === themeId() ? ' selected' : ''), 'aria-pressed': id === themeId() ? 'true' : 'false',
+          onclick: function () { setTheme(id); draw(); } },
+          h('div', { class: 'theme-preview', 'data-preview': id },
+            h('span', { class: 'tp-title', text: th.name }),
+            h('span', { class: 'tp-chips' }, th.swatch.map(function (c) { return h('i', { style: 'background:' + cssColor(c) }); }))),
+          h('div', { class: 'theme-info' }, h('b', { text: th.name }), h('span', { class: 'small muted', text: th.desc })));
+        grid.appendChild(btn);
+      });
+    }
+    draw();
+    showModal(h('div', null,
+      h('div', { class: 'modal-head' },
+        h('div', null, h('h2', { text: 'Pick a theme' }), h('div', { class: 'sub small', text: 'Just for this device. Everyone in the family can pick their own.' })),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
+      grid,
+      reducedMotion() ? h('p', { class: 'small muted', text: 'Your device asks for reduced motion, so flicker and glitch effects are turned off.' }) : null));
+  }
+
+  /** The big number in My Crate: rolls up when it grows; zero-padded like a tape counter in some themes. */
+  function counterEl(n) {
+    var pad = theme().counter || 0;
+    function fmt(v) { var s = String(Math.round(v)); while (s.length < pad) s = '0' + s; return s; }
+    var el = h('b', { class: 'counter', text: fmt(n) });
+    var last = store.get('lastCount', null);
+    store.set('lastCount', n);
+    if (last !== null && n > last && !reducedMotion()) {
+      el.textContent = fmt(last);
+      var t0 = null, dur = Math.min(1400, 350 + (n - last) * 60);
+      var step = function (ts) {
+        if (!t0) t0 = ts;
+        var p = Math.min(1, (ts - t0) / dur);
+        el.textContent = fmt(last + (n - last) * (1 - Math.pow(1 - p, 3)));
+        if (p < 1) requestAnimationFrame(step); else el.classList.add('counter-done');
+      };
+      setTimeout(function () { requestAnimationFrame(step); }, 150);
+    }
+    return el;
+  }
+
+  /* ---------------- Now Playing ---------------- */
+
+  var npDialog = document.getElementById('nowPlaying');
+  var npTimer = null;
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function coverStyle(url) {
+    var u = safeUrl(url);
+    return u ? 'background-image:url("' + u.replace(/["\\\n\r]/g, encodeURIComponent) + '")' : '';
+  }
+
+  function buildStage(kind, r) {
+    var st = coverStyle(r.coverUrl);
+    if (kind === 'vhs') {
+      var now = new Date();
+      var mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][now.getMonth()];
+      var hr = now.getHours() % 12 || 12;
+      return h('div', { class: 'np-stage np-vhs' },
+        h('div', { class: 'np-vhs-cover', style: st }),
+        h('div', { class: 'np-osd np-osd-tl', text: 'PLAY ▶' }),
+        h('div', { class: 'np-osd np-osd-tr', text: 'CH 03' }),
+        h('div', { class: 'np-osd np-osd-bl' }, h('span', { class: 'np-time' })),
+        h('div', { class: 'np-osd np-osd-br', text: mon + '.' + pad2(now.getDate()) + ' ' + now.getFullYear() + ' ' + hr + ':' + pad2(now.getMinutes()) + (now.getHours() < 12 ? 'AM' : 'PM') }),
+        h('div', { class: 'np-track-band' }));
+    }
+    if (kind === 'hifi') {
+      var vu = function (cls) {
+        var m = h('div', { class: 'np-vu ' + cls });
+        // Static decorative meter face (no user data in this markup).
+        m.innerHTML = '<svg viewBox="0 0 120 70" aria-hidden="true"><path d="M12 62 A52 52 0 0 1 108 62" fill="none" stroke="#3a2a10" stroke-width="2"/>' +
+          '<path d="M84 22 A52 52 0 0 1 108 62" fill="none" stroke="#c0392b" stroke-width="5"/>' +
+          '<g stroke="#3a2a10" stroke-width="1.5"><line x1="12" y1="62" x2="18" y2="58"/><line x1="25" y1="34" x2="30" y2="38"/><line x1="47" y1="17" x2="49" y2="23"/><line x1="73" y1="17" x2="71" y2="23"/><line x1="95" y1="34" x2="90" y2="38"/></g>' +
+          '<text x="60" y="44" text-anchor="middle" font-size="9" font-family="sans-serif" fill="#3a2a10">VU</text></svg>' +
+          '<div class="np-needle"></div>';
+        return m;
+      };
+      return h('div', { class: 'np-stage np-hifi' },
+        h('div', { class: 'np-hifi-meters' }, vu('l'), vu('r')),
+        h('div', { class: 'np-hifi-display' },
+          h('div', { class: 'np-hifi-cover', style: st }),
+          h('div', { class: 'np-hifi-lcd' },
+            h('div', { class: 'np-marquee' }, h('span', { text: (r.artist + ' - ' + r.title).toUpperCase() })),
+            h('div', { class: 'np-time' }))));
+    }
+    if (kind === 'cassette') {
+      return h('div', { class: 'np-stage np-cassette' },
+        h('div', { class: 'np-tape' },
+          h('div', { class: 'np-tape-label' }, h('span', { class: 'np-side', text: 'A' }), h('span', { class: 'np-tape-title', text: r.title })),
+          h('div', { class: 'np-tape-window' }, h('div', { class: 'np-reel' }), h('div', { class: 'np-tape-mid' }), h('div', { class: 'np-reel' })),
+          h('div', { class: 'np-tape-bottom' })),
+        h('div', { class: 'np-time' }));
+    }
+    if (kind === 'synth') {
+      return h('div', { class: 'np-stage np-synth' },
+        h('div', { class: 'np-synth-sun' }, h('div', { class: 'np-disc' }, h('div', { class: 'np-label', style: st }))),
+        h('div', { class: 'np-synth-grid' }),
+        h('div', { class: 'np-time' }));
+    }
+    return h('div', { class: 'np-stage np-turntable' },
+      h('div', { class: 'np-plinth' },
+        h('div', { class: 'np-platter' }, h('div', { class: 'np-disc' }, h('div', { class: 'np-label', style: st }))),
+        h('div', { class: 'np-arm' })),
+      h('div', { class: 'np-time' }));
+  }
+
+  function openNowPlaying(r) {
+    if (!npDialog) return;
+    clearInterval(npTimer);
+    clear(npDialog);
+    var started = Date.now();
+    var stage = buildStage(theme().np, r);
+    var undoBtn = h('button', { class: 'btn', type: 'button', text: T('undo') });
+    undoBtn.addEventListener('click', function () { closeNowPlaying(); undoSpin(r.id); });
+    var box = h('div', { class: 'np-box' },
+      h('div', { class: 'np-kicker', text: T('nowPlaying') }),
+      stage,
+      h('div', { class: 'np-info' }, h('div', { class: 'np-title', text: r.title }), h('div', { class: 'np-artist', text: r.artist })),
+      h('div', { class: 'np-meta small', text: 'Spin #' + r.spins + (r.mediaGrade ? ' · ' + r.mediaGrade : '') }),
+      h('div', { class: 'actions np-actions' },
+        h('button', { class: 'btn primary', type: 'button', text: T('done'), onclick: closeNowPlaying }), undoBtn));
+    npDialog.appendChild(box);
+    function tick() {
+      var s = Math.floor((Date.now() - started) / 1000);
+      var txt = (themeId() === 'vhs' ? 'SP ' : '') + Math.floor(s / 3600) + ':' + pad2(Math.floor(s / 60) % 60) + ':' + pad2(s % 60);
+      Array.prototype.forEach.call(npDialog.querySelectorAll('.np-time'), function (el) { el.textContent = txt; });
+    }
+    tick();
+    npTimer = setInterval(tick, 1000);
+    if (npDialog.showModal) npDialog.showModal(); else npDialog.setAttribute('open', '');
+    glitch();
+  }
+
+  function closeNowPlaying() {
+    clearInterval(npTimer);
+    if (npDialog && npDialog.open) { if (npDialog.close) npDialog.close(); else npDialog.removeAttribute('open'); }
+  }
+  if (npDialog) {
+    npDialog.addEventListener('close', function () { clearInterval(npTimer); });
+    npDialog.addEventListener('click', function (e) { if (e.target === npDialog) closeNowPlaying(); });
+  }
+
+  /* ---------------- Wiring ---------------- */
+
   applyTheme(store.get('theme', 'dark'));
-  document.getElementById('themeBtn').addEventListener('click', function () {
-    var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-    store.set('theme', next); applyTheme(next);
-  });
+  document.getElementById('themeBtn').addEventListener('click', openThemePicker);
   document.getElementById('meChip').addEventListener('click', function () { state.me = ''; store.del('me'); render(); });
   Array.prototype.forEach.call(document.querySelectorAll('#tabs .tab'), function (b) {
     b.addEventListener('click', function () { setView(b.getAttribute('data-view')); });

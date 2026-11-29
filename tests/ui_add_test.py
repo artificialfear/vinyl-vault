@@ -217,6 +217,8 @@ def main():
 
         # light theme check of add screen
         page.click('#themeBtn')
+        page.click('.theme-card:has-text("Classic Light")')
+        page.click('dialog[open] [aria-label=Close]')
         page.click('#tabs >> text=+ Add')
         page.click('.seg-btn:has-text("Search")')
         page.screenshot(path=os.path.join(SHOTS, '19-add-light.png'))

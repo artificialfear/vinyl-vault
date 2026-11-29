@@ -13,7 +13,7 @@ def stamp(match):
     digest = hashlib.sha256(open(os.path.join(ROOT, name), 'rb').read()).hexdigest()[:10]
     return '%s?v=%s' % (name, digest)
 
-new = re.sub(r'\b((?:app|config)\.js|styles\.css)\?v=[\w-]+', stamp, html)
+new = re.sub(r'\b((?:app|config)\.js|(?:styles|themes)\.css)\?v=[\w-]+', stamp, html)
 if new != html:
     open(INDEX, 'w', encoding='utf-8').write(new)
     print('index.html stamped')

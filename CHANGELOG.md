@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 — 2026-11-29
+- Theme picker (palette button, top right): VHS Rental, 70s Hi-Fi, Crate Digger, Mixtape, Synthwave, plus Classic Dark and Light. Each device remembers its own pick.
+- Now Playing screen when you play a record, different for each theme: a paused VHS tape with on-screen display, bouncing VU meters, a spinning turntable, cassette reels, or a synthwave sunset. It has a running timer and an undo button.
+- Rolling tape counter for your record count, a blinking REC badge while adding, glitch transitions, price stickers and themed empty screens.
+- If your phone is set to reduce motion, flicker and glitch effects switch off.
+
 ## 1.3.0 — 2026-11-29
 - Scan a barcode with your phone camera to find the exact pressing.
 - Catalog # search for older records with no barcode (use the number on the spine or label).
