@@ -157,6 +157,58 @@ def main():
         check(True, 'quick-add warns when you already own the pressing')
         page.click('.switch')
 
+        # ---- Camera handling on a (simulated) multi-lens phone: lens choice, autofocus, zoom, light, lens switch
+        print('scanner camera')
+        page.click('.switch')  # quick-add off for this part
+        cam_ctx = browser.new_context(viewport={'width': 390, 'height': 844}, permissions=['camera'])
+        cam_ctx.add_init_script("""if (!sessionStorage.getItem('vv.i')) { sessionStorage.setItem('vv.i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.addMethod', JSON.stringify('scan')); }
+          window.__camReq = []; window.__constraints = [];
+          const md = navigator.mediaDevices, realGUM = md.getUserMedia.bind(md);
+          md.enumerateDevices = async () => [
+            { kind: 'videoinput', deviceId: 'ultra', label: 'camera2 2, facing back (ultra wide)' },
+            { kind: 'videoinput', deviceId: 'main', label: 'camera2 0, facing back' },
+            { kind: 'videoinput', deviceId: 'selfie', label: 'camera2 1, facing front' }];
+          md.getUserMedia = async (c) => { const id = c && c.video && c.video.deviceId && c.video.deviceId.exact; window.__camReq.push(id || 'default');
+            const s = await realGUM({ audio: false, video: true }); const t = s.getVideoTracks()[0]; t.__id = id || 'default';
+            t.getSettings = () => ({ deviceId: t.__id === 'default' ? 'ultra' : t.__id });
+            t.getCapabilities = () => ({ focusMode: ['continuous', 'single-shot'], zoom: { min: 1, max: 8, step: 0.1 }, torch: true });
+            t.applyConstraints = async (x) => { window.__constraints.push(JSON.stringify(x)); };
+            return s; };""" % CODE)
+        cp = cam_ctx.new_page()
+        cp.on('pageerror', lambda e: errors.append(str(e)))
+        cp.route('**/config.js*', lambda r: r.fulfill(content_type='application/javascript', body="window.VV_CONFIG={API_URL:'%s'};" % API))
+        cp.route(API, lambda r: r.fulfill(content_type='application/json', body=json.dumps(handle(json.loads(r.request.post_data)))))
+        cp.route('https://img.test/**', lambda r: r.fulfill(content_type='image/svg+xml', body=base.cover_svg(r.request.url)))
+        # Keep the barcode reader from loading here, so the scanner stays open while the camera controls are tested
+        # (decoding with the new camera setup is covered by the quick-add scan above).
+        cp.route('**/vendor/zxing.min.js*', lambda r: r.abort())
+        cp.goto(url); cp.wait_for_selector('.card')
+        cp.click('#tabs >> text=+ Add'); cp.click('text=Open camera')
+        cp.wait_for_selector('.scan-controls button:has-text("Switch lens")', timeout=8000)
+        req = cp.evaluate('window.__camReq')
+        check(req[-1] == 'main', 'picks the main rear lens over the ultra-wide the browser handed out (%s)' % ' → '.join(req))
+        cons = ' '.join(cp.evaluate('window.__constraints'))
+        check('"focusMode":"continuous"' in cons, 'asks for continuous autofocus')
+        check('"zoom":2' in cons, 'starts at 2x zoom so you can hold the record farther back')
+        check('(1/2)' in cp.inner_text('.scan-controls'), 'front camera excluded; 2 rear lenses to switch between')
+        check(cp.locator('.scan-controls button:has-text("Light")').count() == 1 and 'Zoom 2.0' in cp.inner_text('.scan-controls'), 'light button and zoom slider shown when the phone supports them')
+        cp.screenshot(path=os.path.join(SHOTS, '13b-scanner-controls.png'))
+        vb = cp.locator('dialog video').bounding_box()
+        cp.mouse.click(vb['x'] + vb['width'] * 0.3, vb['y'] + vb['height'] * 0.5)
+        cp.wait_for_timeout(200)
+        check('pointsOfInterest' in ' '.join(cp.evaluate('window.__constraints')), 'tapping the picture refocuses there')
+        cp.click('.scan-controls button:has-text("Switch lens")')
+        cp.wait_for_timeout(800)
+        check(cp.evaluate('window.__camReq').pop() == 'ultra' and cp.evaluate("JSON.parse(localStorage.getItem('vv.scanCam'))") == 'ultra', 'Switch lens moves to the other lens and remembers it')
+        cp.click('dialog[open] [aria-label=Close]')
+        check(cp.evaluate("!document.querySelector('dialog video') || !document.querySelector('dialog video').srcObject"), 'camera released when the scanner closes')
+        cp.click('text=Open camera')
+        cp.wait_for_selector('.scan-controls button:has-text("Switch lens")', timeout=8000)
+        live = cp.evaluate("document.querySelector('dialog video').srcObject.getVideoTracks()[0].getSettings().deviceId")
+        check(live == 'ultra' and '(2/2)' in cp.inner_text('.scan-controls'), 'the remembered lens is used next time (live: %s)' % live)
+        cam_ctx.close()
+        page.click('.switch')
+
         # ---- Discogs collection import
         print('discogs import')
         page.click('.seg-btn:has-text("Import")')

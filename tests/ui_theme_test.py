@@ -53,9 +53,12 @@ def main():
         page.goto(url)
         page.wait_for_selector('.card')
         check(page.evaluate("[...document.styleSheets].some(s => /themes\\.css/.test(s.href || ''))"), 'themes.css is linked and loaded')
+        check(page.evaluate("document.documentElement.dataset.theme") == 'synthwave', 'a device that never picked a theme gets Synthwave')
+        check(page.evaluate("localStorage.getItem('vv.theme')") is None, 'the default is not saved, so a later default change would still apply')
         page.click('#themeBtn')
         page.wait_for_selector('.theme-card')
         check(page.locator('.theme-card').count() == 7, 'picker lists 7 themes')
+        check(page.locator('.theme-card').first.inner_text().startswith('Synthwave') and '(default)' in page.locator('.theme-card').first.inner_text(), 'Synthwave listed first, marked (default)')
         page.screenshot(path=os.path.join(SHOTS, '00-picker-dark.png'))
         page.click('.theme-card:has-text("VHS Rental")')
         check(page.evaluate("document.documentElement.dataset.theme") == 'vhs', 'clicking a theme applies it live')
@@ -110,6 +113,29 @@ def main():
                     page.locator('#nowPlaying .np-actions .btn').nth(0).click()
                 ctx.close()
 
+        # A device that already picked a theme keeps it
+        base.DB.clear(); base.DB.update(copy.deepcopy(base.PRISTINE))
+        ctx, page = new_page(browser, {'width': 390, 'height': 844}, 'crate')
+        page.goto(url); page.wait_for_selector('.card')
+        check(page.evaluate("document.documentElement.dataset.theme") == 'crate', 'existing theme choice is kept')
+        ctx.close()
+
+        # No glitch effects anywhere, in the themes that used to have them
+        print('no glitch')
+        for t in ('vhs', 'synthwave'):
+            base.DB.clear(); base.DB.update(copy.deepcopy(base.PRISTINE))
+            ctx, page = new_page(browser, {'width': 1280, 'height': 860}, t)
+            page.goto(url); page.wait_for_selector('.card')
+            page.evaluate('''window.__anims = []; document.addEventListener('animationstart', e => window.__anims.push(e.animationName), true);
+              new MutationObserver(() => { if (document.body.classList.contains('glitching')) window.__anims.push('glitching-class'); }).observe(document.body, { attributes: true });''')
+            page.click('#tabs >> text=Family'); page.click('#tabs >> text=Spin'); page.click('.spin-seg .seg-btn:has-text("Family overlap")')
+            page.click('#tabs >> text=My Crate'); page.click('.view-btn[title="Crate"]'); page.click('.view-btn[title="Grid"]')
+            page.click('.card:has-text("Lateralus")'); page.click('dialog .spin-btn'); page.wait_for_selector('#nowPlaying[open]')
+            page.wait_for_timeout(500)
+            bad = [a for a in page.evaluate('window.__anims') if 'glitch' in a]
+            check(not bad, '%s: tapping around triggers no glitch (%s)' % (t, ', '.join(bad) or 'none'))
+            ctx.close()
+
         # Empty crate state in each theme (mobile)
         print('empty states')
         for t in THEMES:
@@ -132,7 +158,7 @@ def main():
         check(page.inner_text('.stat-count .counter') == '0004', 'counter jumps straight to value')
         check(page.evaluate("getComputedStyle(document.querySelector('.fx-noise')).display") == 'none', 'VHS noise off')
         page.click('#tabs >> text=Family')
-        check(not page.evaluate("document.body.classList.contains('glitching')"), 'no glitch on tab switch')
+        check(page.evaluate("getComputedStyle(document.querySelector('.fx-track')).display") == 'none', 'VHS tracking line off')
         ctx.close()
         browser.close()
     srv.shutdown()

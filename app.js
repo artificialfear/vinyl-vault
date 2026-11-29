@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.6.2';
+  var APP_VERSION = '1.7.1';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -182,7 +182,6 @@
   /* ---------------- Routing / top level ---------------- */
 
   function setView(v) {
-    if (state.view !== v) glitch();
     state.view = v;
     Array.prototype.forEach.call(document.querySelectorAll('#tabs .tab'), function (b) {
       b.classList.toggle('active', b.getAttribute('data-view') === v);
@@ -408,7 +407,7 @@
     VIEWS.forEach(function (v) {
       seg.appendChild(h('button', {
         type: 'button', role: 'tab', class: 'view-btn' + ((S.view || 'grid') === v.id ? ' active' : ''), 'aria-selected': (S.view || 'grid') === v.id ? 'true' : 'false',
-        title: v.label, onclick: function () { if (S.view !== v.id) { S.view = v.id; store.set('view.' + tabKey, v.id); glitch(); render(); } }
+        title: v.label, onclick: function () { if (S.view !== v.id) { S.view = v.id; store.set('view.' + tabKey, v.id); render(); } }
       }, h('span', { class: 'vi', 'aria-hidden': 'true', text: v.icon }), h('span', { class: 'vl', text: v.label })));
     });
     return seg;
@@ -763,7 +762,7 @@
     wrap.appendChild(h('div', { class: 'seg spin-seg', role: 'tablist' },
       [['pick', 'What should I spin?'], ['wax', 'Year in Wax'], ['overlap', 'Family overlap']].map(function (p) {
         return h('button', { type: 'button', role: 'tab', class: 'seg-btn' + (S.section === p[0] ? ' active' : ''), 'aria-selected': S.section === p[0] ? 'true' : 'false', text: p[1],
-          onclick: function () { if (S.section !== p[0]) { S.section = p[0]; glitch(); render(); } } });
+          onclick: function () { if (S.section !== p[0]) { S.section = p[0]; render(); } } });
       })));
     if (S.section === 'wax') wrap.appendChild(renderWaxIntro());
     else if (S.section === 'overlap') wrap.appendChild(renderOverlap());
@@ -970,7 +969,6 @@
     function show() {
       clear(stage); stage.appendChild(slides[i]);
       Array.prototype.forEach.call(bars.children, function (b, k) { b.className = k < i ? 'done' : (k === i ? 'now' : ''); });
-      glitch();
     }
     function next() { if (i < slides.length - 1) { i++; show(); } else closeModal(); }
     function prev() { if (i > 0) { i--; show(); } }
@@ -1235,8 +1233,10 @@
       return;
     }
     if (state.lastScan) state.lastScan.at = Date.now(); // cooldown counts from when the camera reopens
-    var video = h('video', { playsinline: true, muted: true, autoplay: true, 'aria-label': 'Camera preview' });
+    var video = h('video', { playsinline: true, muted: true, autoplay: true, 'aria-label': 'Camera preview. Tap to refocus.' });
     var status = h('div', { class: 'scan-status', text: 'Starting camera…' });
+    var controls = h('div', { class: 'scan-controls' });
+    var focusRing = h('div', { class: 'focus-ring', 'aria-hidden': 'true' });
     var reader = null;
     var last = '', hits = 0, done = false;
 
@@ -1250,16 +1250,114 @@
     showModal(h('div', null,
       h('div', { class: 'modal-head' }, h('h2', { text: 'Scan barcode' }),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
-      h('div', { class: 'scan-view' }, video, h('div', { class: 'scan-guide', 'aria-hidden': 'true' }, h('div', { class: 'scan-line' }))),
+      h('div', { class: 'scan-view' }, video, h('div', { class: 'scan-guide', 'aria-hidden': 'true' }, h('div', { class: 'scan-line' })), focusRing),
       status,
-      h('p', { class: 'muted small', text: 'Hold the barcode flat inside the box, about 6 inches away. Turn on more light if it struggles.' })));
+      controls,
+      h('p', { class: 'muted small', text: 'Hold the record 6–10 inches away with the barcode inside the box. If it stays blurry, back up a little, use Zoom, tap the picture to refocus, or try Switch lens.' })));
 
-    var stream = null;
-    Promise.all([loadZxing(), navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })]).then(function (res) {
+    var track = null, caps = {}, backCams = [], camIdx = -1;
+    var zoomVal = store.get('scanZoom', 2);
+
+    /* ---- Camera: lens choice, autofocus, zoom, light ----
+       Phones with several rear lenses often give a web page the ultra-wide or a lens that can't focus up close,
+       and the page has to ask for continuous autofocus and zoom itself (Android Chrome supports both; iPhone Safari
+       ignores what it can't do). Zooming in lets people hold the record farther back, where the lens can focus. */
+    function stopStream() {
+      if (video.srcObject) { video.srcObject.getTracks().forEach(function (t) { t.stop(); }); video.srcObject = null; }
+    }
+    function startCamera(deviceId) {
+      stopStream();
+      var v = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+      if (deviceId) v.deviceId = { exact: deviceId }; else v.facingMode = { ideal: 'environment' };
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: v }).then(function (s) {
+        if (done) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        video.srcObject = s;
+        track = s.getVideoTracks()[0];
+        caps = (track.getCapabilities && track.getCapabilities()) || {};
+        var adv = {};
+        if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) adv.focusMode = 'continuous';
+        if (caps.zoom && caps.zoom.max > (caps.zoom.min || 1)) adv.zoom = clamp(zoomVal, caps.zoom.min || 1, Math.min(caps.zoom.max, 4));
+        var tuned = Object.keys(adv).length ? track.applyConstraints({ advanced: [adv] }).catch(function () {}) : Promise.resolve();
+        return tuned.then(function () { video.play().catch(function () {}); drawControls(); });
+      });
+    }
+    /** Main rear lens first: skip ultra-wide/tele/depth; prefer iPhone's auto-switching multi-lens camera and Android's "camera2 0". */
+    function rankCams(list) {
+      function score(d) {
+        var l = (d.label || '').toLowerCase(), sc = 0;
+        if (/front|user|selfie/.test(l)) sc -= 100;
+        if (/back|rear|environment/.test(l)) sc += 10;
+        if (/ultra|tele|depth|infrared|\bir\b|macro/.test(l)) sc -= 20;
+        if (/triple|dual wide/.test(l)) sc += 6;
+        if (/camera2 0\b|camera 0\b|^back camera$/.test(l)) sc += 5;
+        return sc;
+      }
+      return list.filter(function (d) { return score(d) > -50; }).sort(function (a, b) { return score(b) - score(a); });
+    }
+    function chooseCamera() {
+      if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve();
+      return navigator.mediaDevices.enumerateDevices().then(function (devs) {
+        backCams = rankCams(devs.filter(function (d) { return d.kind === 'videoinput'; }));
+        if (!backCams.length || done) return;
+        var current = track && track.getSettings ? track.getSettings().deviceId : '';
+        var saved = store.get('scanCam', '');
+        var want = backCams.some(function (d) { return d.deviceId === saved; }) ? saved : backCams[0].deviceId;
+        camIdx = backCams.findIndex(function (d) { return d.deviceId === want; });
+        if (want && want !== current) return startCamera(want);
+        drawControls();
+      }).catch(function () {});
+    }
+    function drawControls() {
+      clear(controls);
+      if (backCams.length > 1) {
+        controls.appendChild(h('button', { class: 'btn small', type: 'button', text: '⟳ Switch lens (' + (camIdx + 1) + '/' + backCams.length + ')', onclick: function () {
+          camIdx = (camIdx + 1) % backCams.length;
+          store.set('scanCam', backCams[camIdx].deviceId);
+          status.textContent = 'Switching lens…';
+          startCamera(backCams[camIdx].deviceId).then(function () { status.textContent = 'Looking for a barcode…'; });
+        } }));
+      }
+      if (caps.torch) {
+        var on = false;
+        var light = h('button', { class: 'btn small', type: 'button', text: '💡 Light' });
+        light.addEventListener('click', function () {
+          on = !on;
+          track.applyConstraints({ advanced: [{ torch: on }] }).catch(function () {});
+          light.classList.toggle('primary', on);
+        });
+        controls.appendChild(light);
+      }
+      if (caps.zoom && caps.zoom.max > (caps.zoom.min || 1)) {
+        var zmax = Math.min(caps.zoom.max, 4), zmin = caps.zoom.min || 1;
+        var zr = h('input', { type: 'range', min: String(zmin), max: String(zmax), step: String(caps.zoom.step || 0.1), 'aria-label': 'Zoom', class: 'zoom-slider' });
+        zr.value = String(clamp(zoomVal, zmin, zmax));
+        var zl = h('span', { class: 'small', text: 'Zoom ' + Number(zr.value).toFixed(1) + '×' });
+        zr.addEventListener('input', function () {
+          zoomVal = Number(zr.value); store.set('scanZoom', zoomVal);
+          zl.textContent = 'Zoom ' + zoomVal.toFixed(1) + '×';
+          track.applyConstraints({ advanced: [{ zoom: zoomVal }] }).catch(function () {});
+        });
+        controls.appendChild(h('label', { class: 'zoom-wrap' }, zl, zr));
+      }
+    }
+    // Tap the picture to refocus (where supported), with a little ring for feedback.
+    video.addEventListener('click', function (e) {
+      var r = video.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      focusRing.style.left = (x * 100) + '%'; focusRing.style.top = (y * 100) + '%';
+      focusRing.classList.remove('show'); void focusRing.offsetWidth; focusRing.classList.add('show');
+      if (!track || !caps.focusMode) return;
+      var modes = caps.focusMode;
+      var first = { pointsOfInterest: [{ x: x, y: y }] };
+      if (modes.indexOf('single-shot') >= 0) first.focusMode = 'single-shot';
+      track.applyConstraints({ advanced: [first] }).catch(function () {}).then(function () {
+        if (modes.indexOf('continuous') >= 0) setTimeout(function () { if (!done && track) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); }, 1200);
+      });
+    });
+
+    Promise.all([loadZxing(), startCamera(null).then(chooseCamera)]).then(function (res) {
       var ZX = res[0];
-      stream = res[1];
-      if (done) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
-      video.srcObject = stream;
+      if (done) return;
       var hints = new Map();
       hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.EAN_8, ZX.BarcodeFormat.UPC_A, ZX.BarcodeFormat.UPC_E]);
       hints.set(ZX.DecodeHintType.TRY_HARDER, true);
@@ -1272,9 +1370,12 @@
       var ctx2d = canvas.getContext('2d', { willReadFrequently: true });
       var frame = 0;
       function readFrame() {
-        var w = video.videoWidth, hgt = video.videoHeight;
+        // Read only the middle of the (now higher-resolution) frame: faster and sharper than the whole picture.
+        // The crop is wider than the on-screen guide box, whatever the phone's aspect ratio.
+        var vw = video.videoWidth, vh = video.videoHeight;
+        var sx = Math.round(vw * 0.04), sy = Math.round(vh * 0.15), w = vw - 2 * sx, hgt = vh - 2 * sy;
         if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; }
-        ctx2d.drawImage(video, 0, 0, w, hgt);
+        ctx2d.drawImage(video, sx, sy, w, hgt, 0, 0, w, hgt);
         var invert = (frame++ % 2) === 1;
         var bitmap = new ZX.BinaryBitmap(new ZX.HybridBinarizer(new ZX.HTMLCanvasElementLuminanceSource(canvas, invert)));
         return reader.decodeBitmap(bitmap).getText();
@@ -1303,7 +1404,7 @@
         }
         setTimeout(tick, 120);
       }
-      return video.play().catch(function () { /* autoplay attribute covers it */ }).then(tick);
+      tick();
     }).catch(function (err) {
       var msg = err && err.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera for this site in your browser settings, or type the numbers instead.'
         : err && (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') ? 'No camera found on this device. Type the barcode numbers instead.'
@@ -1990,8 +2091,8 @@
     dark: { name: 'Classic Dark', desc: 'The original: warm and simple.', color: '#16130f', swatch: ['#16130f', '#211d18', '#e4572e', '#f3ece0'], np: 'turntable', copy: {} },
     light: { name: 'Classic Light', desc: 'The original, on cream paper.', color: '#f6f1e7', swatch: ['#f6f1e7', '#fffaf2', '#c8431f', '#221d17'], np: 'turntable', copy: {} },
     vhs: {
-      name: 'VHS Rental', desc: 'Late-night video store. Scanlines, tracking glitches, Be Kind Rewind.', color: '#120B2E',
-      swatch: ['#120B2E', '#FF2E88', '#00E5FF', '#FF8A00'], counter: 4, glitch: true, rec: true, np: 'vhs',
+      name: 'VHS Rental', desc: 'Late-night video store. Scanlines, static, Be Kind Rewind.', color: '#120B2E',
+      swatch: ['#120B2E', '#FF2E88', '#00E5FF', '#FF8A00'], counter: 4, rec: true, np: 'vhs',
       copy: { spin: '▶ PLAY', undo: '◀◀ REWIND (UNDO)', loading: 'TRACKING…', emptyTitle: 'NO SIGNAL', emptyBody: 'Nothing on the shelves yet. Hit “+ Add” to stock the store.',
         nowPlaying: 'PLAY ▶', done: 'STOP ■', familyEmptyTitle: 'NO SIGNAL', addTitle: 'New arrivals', countLabel: 'tapes on the shelf' }
     },
@@ -2015,20 +2116,21 @@
     },
     synthwave: {
       name: 'Synthwave', desc: 'Neon grid sunset, chrome and glow.', color: '#0d0221',
-      swatch: ['#0d0221', '#ff2a6d', '#05d9e8', '#f9c80e'], glitch: true, np: 'synth',
+      swatch: ['#0d0221', '#ff2a6d', '#05d9e8', '#f9c80e'], np: 'synth',
       copy: { spin: '▶ PLAY', undo: 'Undo', loading: 'Booting up…', emptyTitle: 'Grid offline', emptyBody: 'No signal on the grid. Tap “+ Add” to light it up.',
         nowPlaying: 'Now playing', done: 'Done', familyEmptyTitle: 'Grid offline', addTitle: 'Add records', countLabel: 'records' }
     }
   };
-  var THEME_ORDER = ['vhs', 'hifi', 'crate', 'mixtape', 'synthwave', 'dark', 'light'];
+  var DEFAULT_THEME = 'synthwave'; // Mat, 2026-11-29: default for everyone who hasn't picked a theme
+  var THEME_ORDER = ['synthwave', 'vhs', 'hifi', 'crate', 'mixtape', 'dark', 'light'];
 
-  function themeId() { var t = document.documentElement.getAttribute('data-theme'); return THEMES[t] ? t : 'dark'; }
+  function themeId() { var t = document.documentElement.getAttribute('data-theme'); return THEMES[t] ? t : DEFAULT_THEME; }
   function theme() { return THEMES[themeId()]; }
   function T(key) { var c = theme().copy; return c[key] !== undefined ? c[key] : COPY[key]; }
   function reducedMotion() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
 
   function applyTheme(t) {
-    if (!THEMES[t]) t = 'dark';
+    if (!THEMES[t]) t = DEFAULT_THEME;
     document.documentElement.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', THEMES[t].color);
@@ -2037,17 +2139,7 @@
   function setTheme(t) {
     store.set('theme', t);
     applyTheme(t);
-    glitch();
     render();
-  }
-
-  function glitch() {
-    if (!theme().glitch || reducedMotion()) return;
-    document.body.classList.remove('glitching');
-    void document.body.offsetWidth; // restart the animation
-    document.body.classList.add('glitching');
-    clearTimeout(glitch._t);
-    glitch._t = setTimeout(function () { document.body.classList.remove('glitching'); }, 380);
   }
 
   function openThemePicker() {
@@ -2061,7 +2153,7 @@
           h('div', { class: 'theme-preview', 'data-preview': id },
             h('span', { class: 'tp-title', text: th.name }),
             h('span', { class: 'tp-chips' }, th.swatch.map(function (c) { return h('i', { style: 'background:' + cssColor(c) }); }))),
-          h('div', { class: 'theme-info' }, h('b', { text: th.name }), h('span', { class: 'small muted', text: th.desc })));
+          h('div', { class: 'theme-info' }, h('b', { text: th.name + (id === DEFAULT_THEME ? ' (default)' : '') }), h('span', { class: 'small muted', text: th.desc })));
         grid.appendChild(btn);
       });
     }
@@ -2071,7 +2163,7 @@
         h('div', null, h('h2', { text: 'Pick a theme' }), h('div', { class: 'sub small', text: 'Just for this device. Everyone in the family can pick their own.' })),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
       grid,
-      reducedMotion() ? h('p', { class: 'small muted', text: 'Your device asks for reduced motion, so flicker and glitch effects are turned off.' }) : null));
+      reducedMotion() ? h('p', { class: 'small muted', text: 'Your device asks for reduced motion, so moving and flickering effects are turned off.' }) : null));
   }
 
   /** The big number in My Crate: rolls up when it grows; zero-padded like a tape counter in some themes. */
@@ -2185,7 +2277,6 @@
     tick();
     npTimer = setInterval(tick, 1000);
     if (npDialog.showModal) npDialog.showModal(); else npDialog.setAttribute('open', '');
-    glitch();
   }
 
   function closeNowPlaying() {
@@ -2199,7 +2290,7 @@
 
   /* ---------------- Wiring ---------------- */
 
-  applyTheme(store.get('theme', 'dark'));
+  applyTheme(store.get('theme', DEFAULT_THEME));
   document.getElementById('themeBtn').addEventListener('click', openThemePicker);
   document.getElementById('meChip').addEventListener('click', function () { state.me = ''; store.del('me'); render(); });
   Array.prototype.forEach.call(document.querySelectorAll('#tabs .tab'), function (b) {

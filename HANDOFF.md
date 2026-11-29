@@ -46,6 +46,11 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - Crate Flip taps: sleeves are pointer-events:none pictures, and a click anywhere on .flip-bin opens list[idx]. Root cause (verified): in the ~100 ms after a flip, hit-testing during the 3D transition landed on empty space or on the record falling away, so taps were lost or flipped back (the "flash"). Click suppression after a swipe now expires after 400 ms, so it can never eat a later real tap.
   - Global: html -webkit-tap-highlight-color transparent; buttons/cards/views user-select:none (Android's blue tap box and accidental double-tap selection). :active press effect instead.
   - Synthwave: iOS ignores background-attachment: fixed, so the sky gradient is on the fixed .fx layer (inset -30vh 0), html background is #0d0221, and body is transparent.
+- 1.7.0/1.7.1 (Mat, 2026-11-29):
+  - DEFAULT_THEME = 'synthwave' (html data-theme, theme-color and manifest colors match). The default is never written to localStorage, so changing DEFAULT_THEME again reaches everyone who hasn't picked a theme; explicit picks (vv.theme) are kept.
+  - Glitch transitions removed entirely (glitch(), body.glitching, @keyframes vhs-glitch). VHS keeps its ambient scanlines, noise and tracking line. Don't re-add click-triggered glitches.
+  - Scanner camera: startCamera(deviceId) asks for 1920x1080; rankCams prefers the main rear lens (penalizes ultra/tele/depth/macro/front; boosts iOS "Triple"/"Dual Wide" and Android "camera2 0"); chosen lens saved in vv.scanCam. It applies focusMode continuous + zoom (default 2x, vv.scanZoom, max 4) through getCapabilities/applyConstraints where supported (Android Chrome); iOS Safari ignores them. Tap the video = pointsOfInterest + single-shot, then continuous. Light button when caps.torch. Decoding reads a center crop (x 4–96%, y 15–85%) of the frame. .scan-guide is pointer-events:none (it was swallowing tap-to-focus).
+  - Tests: ui_add_test simulates a 3-camera phone (stubbed enumerateDevices/getUserMedia/getCapabilities/applyConstraints).
 - `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
 
 ## Security notes

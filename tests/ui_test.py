@@ -150,7 +150,7 @@ def main():
             page.wait_for_timeout(200)
             page.screenshot(path=os.path.join(SHOTS, '04-detail-%s.png' % label))
             page.click('dialog .spin-btn')
-            page.wait_for_selector('#nowPlaying[open] .np-turntable')
+            page.wait_for_selector('#nowPlaying[open] .np-stage')
             check('Spin #8' in page.inner_text('#nowPlaying'), 'Now Playing shows spin #8')
             if label == 'mobile': page.screenshot(path=os.path.join(SHOTS, '10-now-playing.png'))
             page.locator('#nowPlaying .np-actions .btn').nth(1).click()

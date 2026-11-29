@@ -261,6 +261,15 @@ label.btn input[type=file] { display: none; }
 .scan-line { position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: scanline 1.6s ease-in-out infinite alternate; }
 @keyframes scanline { from { top: 15%; } to { top: 85%; } }
 .scan-status { margin-top: 10px; font-weight: 600; }
+.scan-view video { cursor: crosshair; }
+.scan-guide, .scan-line { pointer-events: none; } /* the guide box must not swallow tap-to-focus */
+.scan-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.scan-controls:empty { display: none; }
+.zoom-wrap { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; }
+.zoom-slider { flex: 1; min-height: 0; height: 28px; padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
+.focus-ring { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border: 2px solid #ffd84d; border-radius: 8px; opacity: 0; pointer-events: none; z-index: 3; }
+.focus-ring.show { animation: focus-ring .9s ease-out; }
+@keyframes focus-ring { 0% { opacity: 1; transform: scale(1.4); } 40% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1); } }
 .scan-status.error { color: var(--danger); }
 
 /* Progress */

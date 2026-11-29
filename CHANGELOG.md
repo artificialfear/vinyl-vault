@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.1 — 2026-11-29
+- Synthwave is the default theme for anyone who hasn't picked one. Anyone who already chose a theme keeps it.
+- Glitch effects are gone: no more glitching when switching tabs, views or Spin sections, opening Now Playing, or paging through Year in Wax.
+- Barcode scanner focus:
+  - It picks your phone's main rear lens (not the ultra-wide), with a Switch lens button if you have more than one. Your pick is remembered.
+  - It asks for continuous autofocus, and you can tap the picture to refocus.
+  - It starts at 2× zoom so you can hold the record farther back, with a zoom slider.
+  - It has a Light button on phones with a flashlight.
+  - It uses a sharper camera picture.
+  - Autofocus, zoom and Light work on Android. On iPhone you get the lens choice and the sharper picture.
+
 ## 1.6.2 — 2026-11-29
 - Crate Flip: swipe down to pull the front record toward you and reveal the next one (swipe up goes back).
 - Crate Flip: one tap always opens the front record, even right after flipping. It no longer needs a second tap or flips back with a flash.
