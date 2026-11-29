@@ -248,6 +248,23 @@ def main():
         pg.wait_for_selector('input[type=password]')
         check('code=' not in pg.url, 'bad link also cleaned from address bar')
         check(pg.evaluate("localStorage.getItem('vv.code')") is None, 'bad link code is discarded, gate shown')
+        # Pasting a whole invite link into the passcode box (iPhone home-screen case)
+        pg.fill('input[type=password]', 'Join us! https://artificialfear.github.io/vinyl-vault/?code=' + CODE)
+        pg.click('text=Open the vault')
+        pg.wait_for_selector('text=Who\u2019s digging?')
+        check(json.loads(pg.evaluate("localStorage.getItem('vv.code')")) == CODE, 'pasted invite link signs in')
+        # App icons + link preview
+        head = pg.evaluate('''() => ({
+          icon: !!document.querySelector('link[rel=icon][href="img/favicon-32.png"]'),
+          touch: !!document.querySelector('link[rel=apple-touch-icon]'),
+          manifest: !!document.querySelector('link[rel=manifest]'),
+          og: (document.querySelector('meta[property="og:image"]') || {}).content || ''
+        })''')
+        check(head['icon'] and head['touch'] and head['manifest'], 'favicon, home-screen icon and manifest linked')
+        check(head['og'].endswith('/img/og.jpg'), 'link preview image tag present')
+        statuses = pg.evaluate('''async () => Promise.all(['img/favicon-32.png','img/apple-touch-icon.png','img/icon-192.png','img/icon-512.png','img/icon-maskable-512.png','img/og.jpg','manifest.webmanifest']
+          .map(u => fetch(u).then(r => r.status)))''')
+        check(all(x == 200 for x in statuses), 'all icon/preview files exist')
         c.close()
         browser.close()
     srv.shutdown()

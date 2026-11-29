@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0 — 2026-11-29
+- New app icon (VHS case with a record) for the browser tab and the phone home screen.
+- Texting the invite link now shows a synthwave "Vinyl Vault" preview picture.
+- You can paste a whole invite link into the passcode box. This fixes iPhones, where the home-screen app doesn't share Safari's saved sign-in.
+
 ## 1.4.0 — 2026-11-29
 - Theme picker (palette button, top right): VHS Rental, 70s Hi-Fi, Crate Digger, Mixtape, Synthwave, plus Classic Dark and Light. Each device remembers its own pick.
 - Now Playing screen when you play a record, different for each theme: a paused VHS tape with on-screen display, bouncing VU meters, a spinning turntable, cassette reels, or a synthwave sunset. It has a running timer and an undo button.

@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.4.0';
+  var APP_VERSION = '1.5.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -219,12 +219,12 @@
   }
 
   function renderGate() {
-    var input = h('input', { type: 'password', placeholder: 'Family passcode', autocomplete: 'current-password', 'aria-label': 'Family passcode' });
+    var input = h('input', { type: 'password', placeholder: 'Passcode or invite link', autocomplete: 'current-password', 'aria-label': 'Family passcode or invite link' });
     var btn = h('button', { class: 'btn primary block', type: 'submit', text: 'Open the vault' });
     var form = h('form', {
       onsubmit: function (e) {
         e.preventDefault();
-        var code = input.value.trim();
+        var code = codeFromInput(input.value);
         if (!code) return;
         btn.disabled = true; btn.textContent = 'Checking…';
         state.code = code;
@@ -243,8 +243,16 @@
     setTimeout(function () { input.focus(); }, 50);
     return h('div', { class: 'panel' },
       h('h1', { text: 'Vinyl Vault' }),
-      h('p', { text: 'The family record collection. Enter the family passcode to get in.' }),
+      h('p', { text: 'The family record collection. Enter the family passcode, or paste the invite link someone texted you.' }),
       form);
+  }
+
+  /** Accept a bare passcode or a pasted invite link (…/vinyl-vault/?code=…). */
+  function codeFromInput(v) {
+    v = String(v || '').trim();
+    var m = v.match(/[?&#]code=([^&#\s]+)/);
+    if (m) { try { return decodeURIComponent(m[1].replace(/\+/g, ' ')).trim(); } catch (e) { return m[1]; } }
+    return v;
   }
 
   function renderWhoAreYou() {
@@ -1398,6 +1406,7 @@
       h('p', { class: 'muted', style: 'margin-top:0', text: 'Text this link to family. Opening it signs their device in automatically, so they never type the passcode. Then they pick their name or tap \u201cAdd me.\u201d' }),
       input,
       h('p', { class: 'muted small', text: 'The link contains the passcode, so only send it to family. If it ever leaks, change FAMILY_CODE in the Apps Script settings and send a new link.' }),
+      h('p', { class: 'muted small', text: 'iPhone tip: if someone adds Vinyl Vault to their home screen and it asks for the passcode, they can paste this same link into the passcode box.' }),
       actions));
   }
 

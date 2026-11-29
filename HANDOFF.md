@@ -30,7 +30,9 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - Fonts are bundled in /fonts (OFL/Apache, licenses in fonts/licenses): VT323, Bungee, Monoton, Righteous, Permanent Marker, Special Elite, Caveat 700, DSEG7/DSEG14.
   - Hi-Fi gotcha: light aluminum panels sit on dark wood, so the root --text/--muted are light, and every panel selector resets them to dark. Add new panel-like components to that list.
   - Contrast-checked to 4.5:1 for body text in every theme (script in session history; the only exception is the Crate wordmark, which is large text at 3.4:1).
-  - Gemini art not in yet. Mat has prompts for: app icon (record sliding out of a VHS case), alternate icon (cassette with record reels), NO SIGNAL TV illustration, blank VHS-label placeholder cover, 1200x630 link-preview banner. When they arrive: cut the background, make favicon/apple-touch/512 icons, add og:image + og tags.
+  - Gemini art (1.5.0): Mat made 5 pieces but preferred the CSS themes without art inside the app (decided 2026-11-29). Only two uses shipped: the clamshell+record icon (img/favicon-32/48, apple-touch-icon, icon-192/512, icon-maskable-512, all on navy #120B2E) and img/og.jpg (synthwave banner + Bungee/VT323 title, 1200x630) for link previews. The unused originals (cassette mark, CRT TV, blank VHS sleeve) are not in the repo. Don't re-add art inside themes without asking.
+  - manifest.webmanifest has display: standalone. On iOS the home-screen app has its own localStorage, separate from Safari, so the gate accepts a pasted invite link (codeFromInput parses ?code=); the Invite modal tells people this.
+  - Link previews are cached per URL by iMessage and others; changing og.jpg may not show on links that were already shared.
 - `tests/ui_theme_test.py`: picker, every theme × desktop/mobile (crate, detail, Now Playing, family, add, empty), reduced motion, and a guard that themes.css actually loads (it once silently didn't).
 
 ## Security notes
