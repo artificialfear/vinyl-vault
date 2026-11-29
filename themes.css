@@ -342,9 +342,13 @@ body.glitching .fx-track { animation-duration: .36s; background: rgba(255,255,25
   --font-display: "Monoton", cursive; --font-ui: "Righteous", system-ui, sans-serif;
   color-scheme: dark;
 }
-[data-theme="synthwave"] body { background: linear-gradient(180deg, #0d0221 0%, #1a0640 55%, #3b0a57 80%, #6d1065 100%) fixed; }
-[data-theme="synthwave"] .fx { display: block; z-index: -1; }
-[data-theme="synthwave"] .fx-grid { display: block; top: auto; height: 38vh; perspective: 280px; overflow: hidden; }
+/* The sky lives on a screen-pinned layer, not a "fixed" body background: iPhone Safari ignores
+   background-attachment: fixed, so the gradient scrolled with the page and rubber-banding showed dark gaps.
+   The layer reaches past the screen edges, and the page color under everything is the sky's own purple. */
+html[data-theme="synthwave"] { background: #0d0221; }
+[data-theme="synthwave"] body { background: transparent; }
+[data-theme="synthwave"] .fx { display: block; z-index: -1; inset: -30vh 0; background: linear-gradient(180deg, #0d0221 0%, #0d0221 22%, #1a0640 50%, #3b0a57 70%, #6d1065 78%, #6d1065 100%); }
+[data-theme="synthwave"] .fx-grid { display: block; top: auto; bottom: 30vh; height: 38vh; perspective: 280px; overflow: hidden; }
 [data-theme="synthwave"] .fx-grid::before { content: ""; position: absolute; left: -50%; right: -50%; bottom: -10%; height: 160%;
   background: repeating-linear-gradient(90deg, rgba(255,42,109,.55) 0 2px, transparent 2px 60px), repeating-linear-gradient(0deg, rgba(5,217,232,.45) 0 2px, transparent 2px 60px);
   transform: rotateX(62deg); transform-origin: 50% 100%; animation: grid-run 3s linear infinite; mask-image: linear-gradient(to top, #000 30%, transparent); -webkit-mask-image: linear-gradient(to top, #000 30%, transparent); }
@@ -400,7 +404,6 @@ body.glitching .fx-track { animation-duration: .36s; background: rgba(255,255,25
 [data-theme="hifi"] #modal.wax-modal .wax-sub, [data-theme="hifi"] #modal.wax-modal .wax-month-l { color: #d9b46a; }
 [data-theme="hifi"] .wax-big { font-family: "DSEG14", monospace; font-size: clamp(1.6rem, 8vw, 2.6rem); text-shadow: 0 0 10px rgba(255,176,0,.7); }
 [data-theme="crate"] .flip-front-lip { background: repeating-linear-gradient(90deg, rgba(0,0,0,.06) 0 2px, transparent 2px 7px), linear-gradient(180deg, #8a6236, #5e3f20); border-color: #4a3018; }
-[data-theme="crate"] .wall { box-shadow: 0 0 0 6px #5e3f20, 0 10px 24px rgba(60,40,15,.35); }
 [data-theme="mixtape"] .wax-big, [data-theme="mixtape"] .pick-title, [data-theme="mixtape"] .vi-title { font-weight: 700; }
 [data-theme="mixtape"] .tl-decade-head { font-size: 1.9rem; }
 [data-theme="synthwave"] .flow-item.front, [data-theme="synthwave"] .flip-sleeve.front { box-shadow: 0 0 0 2px var(--accent), 0 0 30px rgba(255,42,109,.6); }

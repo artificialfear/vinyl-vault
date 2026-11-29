@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.6.0';
+  var APP_VERSION = '1.6.2';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -32,6 +32,9 @@
     try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash); } catch (e) { /* ignore */ }
   })();
 
+  /** Views a device may have saved; anything retired (e.g. the old Cover Wall) falls back to Grid. */
+  function validView(v) { return ['grid', 'crate', 'flow', 'timeline'].indexOf(v) >= 0 ? v : 'grid'; }
+
   var state = {
     code: store.get('code', ''),
     me: store.get('me', ''),
@@ -40,8 +43,8 @@
     discogs: false,
     loaded: false,
     view: 'mine',
-    mine: { q: '', sort: store.get('sortMine', 'artist'), shelf: '', view: store.get('view.mine', 'grid') },
-    family: { q: '', sort: 'artist', member: '', view: store.get('view.family', 'grid') },
+    mine: { q: '', sort: store.get('sortMine', 'artist'), shelf: '', view: validView(store.get('view.mine', 'grid')) },
+    family: { q: '', sort: 'artist', member: '', view: validView(store.get('view.family', 'grid')) },
     add: { method: store.get('addMethod', 'search'), q: '', results: null, searching: false, quick: store.get('quickAdd', false) },
     bulk: null
   };
@@ -349,7 +352,6 @@
   var VIEWS = [
     { id: 'grid', label: 'Grid', icon: '▦' },
     { id: 'crate', label: 'Crate', icon: '⧉' },
-    { id: 'wall', label: 'Wall', icon: '▩' },
     { id: 'flow', label: 'Flow', icon: '⟛' },
     { id: 'timeline', label: 'Timeline', icon: '⋯' }
   ];
@@ -445,7 +447,6 @@
 
   function renderCollection(list, view, opts) {
     if (view === 'crate') return crateFlipView(list, opts);
-    if (view === 'wall') return coverWallView(list, opts);
     if (view === 'flow') return coverflowView(list, opts);
     if (view === 'timeline') return timelineView(list, opts);
     var g = h('div', { class: 'grid' });
@@ -463,8 +464,10 @@
   }
   function savePos(key, r) { state.viewPos = state.viewPos || {}; state.viewPos[key] = r && r.id; }
 
-  /** Shared input handling for the carousel views: wheel, swipe/drag, arrow keys. */
-  function attachNav(el, go, axis) {
+  /** Shared input handling for the carousel views: wheel, swipe/drag, arrow keys.
+   *  opts.swipeDownIsNext: Crate Flip pulls the front record down toward you to reveal the next one. */
+  function attachNav(el, go, axis, opts) {
+    opts = opts || {};
     var lastWheel = 0;
     el.addEventListener('wheel', function (e) {
       var d = axis === 'x' ? (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) : e.deltaY;
@@ -475,26 +478,31 @@
       lastWheel = now;
       go(d > 0 ? 1 : -1, true);
     }, { passive: false });
-    var sx = null, sy = null, moved = false;
-    el.addEventListener('pointerdown', function (e) { sx = e.clientX; sy = e.clientY; moved = false; });
+    var sx = null, sy = null, swiped = false, swipeT = null;
+    el.addEventListener('pointerdown', function (e) { sx = e.clientX; sy = e.clientY; swiped = false; clearTimeout(swipeT); });
+    el.addEventListener('pointercancel', function () { sx = null; });
     el.addEventListener('pointerup', function (e) {
       if (sx === null) return;
       var dx = e.clientX - sx, dy = e.clientY - sy;
       sx = null;
       var d = axis === 'x' ? dx : (Math.abs(dy) > Math.abs(dx) ? dy : dx);
       if (Math.abs(d) > 30) {
-        moved = true;
+        swiped = true;
+        // Only swallow the click that belongs to this swipe; never a later, real tap.
+        swipeT = setTimeout(function () { swiped = false; }, 400);
         var steps = axis === 'x' ? Math.max(1, Math.round(Math.abs(d) / 70)) : 1;
-        go((d < 0 ? 1 : -1) * steps, true);
+        var forward = opts.swipeDownIsNext ? d > 0 : d < 0;
+        go((forward ? 1 : -1) * steps, true);
       }
     });
-    el.addEventListener('click', function (e) { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+    el.addEventListener('click', function (e) { if (swiped) { e.stopPropagation(); e.preventDefault(); swiped = false; } }, true);
     el.tabIndex = 0;
     el.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(1, true); }
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(-1, true); }
       else if (e.key === 'Home') { e.preventDefault(); go(-1e6, true); }
       else if (e.key === 'End') { e.preventDefault(); go(1e6, true); }
+      else if ((e.key === 'Enter' || e.key === ' ') && opts.onEnter) { e.preventDefault(); opts.onEnter(); }
     });
   }
 
@@ -523,16 +531,17 @@
   function crateFlipView(list, opts) {
     var key = opts.key + ':crate';
     var idx = clamp(startIndex(key, list), 0, list.length - 1);
-    var stage = h('div', { class: 'flip-stage', 'aria-label': 'Crate. Swipe or use the arrow keys to flip records.' });
-    var bin = h('div', { class: 'flip-bin' }, stage, h('div', { class: 'flip-front-lip', 'aria-hidden': 'true' }));
+    var stage = h('div', { class: 'flip-stage', 'aria-hidden': 'true' });
+    var bin = h('div', { class: 'flip-bin', role: 'button', 'aria-label': 'Crate. Swipe down or use the arrow keys to flip; tap or press Enter to open the front record.' },
+      stage, h('div', { class: 'flip-front-lip', 'aria-hidden': 'true' }));
     var info = infoBlock();
     var nodes = {};
-    function sleeve(i) {
-      var r = list[i];
-      var el = h('button', { type: 'button', class: 'flip-sleeve', 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl));
-      el.addEventListener('click', function () { if (i === idx) openDetail(r.id); else go(i - idx, true); });
-      return el;
-    }
+    // Sleeves are pictures only. A tap anywhere on the crate opens whatever is in front *now*:
+    // hit-testing individual sleeves mid-animation sent quick taps to empty space or the record
+    // falling away (needing a second tap, or flipping back = the "flash").
+    function sleeve(i) { return h('div', { class: 'flip-sleeve' }, coverEl(list[i].coverUrl)); }
+    function openFront() { openDetail(list[idx].id); }
+    bin.addEventListener('click', openFront);
     function layout() {
       var lo = idx - 3, hi = idx + 9;
       Object.keys(nodes).forEach(function (k) { var i = +k; if (i < lo || i > hi) { nodes[k].remove(); delete nodes[k]; } });
@@ -545,7 +554,6 @@
         el.style.transform = t; el.style.opacity = o; el.style.zIndex = z;
         el.style.filter = d > 0 ? 'brightness(' + Math.max(.35, 1 - d * .11) + ')' : '';
         el.classList.toggle('front', d === 0);
-        el.tabIndex = d === 0 ? 0 : -1;
       }
       info.set(list[idx], idx, list.length, opts.showOwner);
       nav.update();
@@ -557,30 +565,11 @@
       idx = n; layout();
     }
     var nav = navBar(list, function () { return idx; }, go);
-    attachNav(bin, go, 'y');
+    attachNav(bin, go, 'y', { swipeDownIsNext: true, onEnter: openFront });
     var wrap = h('div', { class: 'view view-crate' }, bin, info, nav,
-      h('p', { class: 'view-hint small muted', text: 'Swipe, scroll or use the arrows to flip. Tap the front record to open it.' }));
+      h('p', { class: 'view-hint small muted', text: 'Swipe down to pull the front record forward and reveal the next. Tap to open.' }));
     layout();
     return wrap;
-  }
-
-  /* Cover Wall: edge-to-edge covers, no text. */
-  function coverWallView(list, opts) {
-    var size = store.get('wallSize', 'm');
-    var wall = h('div', { class: 'wall wall-' + size });
-    list.forEach(function (r) {
-      var tile = h('button', { type: 'button', class: 'wall-tile', title: r.title + ' · ' + r.artist + (opts.showOwner ? ' · ' + r.owner : ''), 'aria-label': r.title + ' by ' + r.artist },
-        coverEl(r.coverUrl), h('span', { class: 'wall-cap' }, h('b', { text: r.title }), h('span', { text: r.artist })));
-      if (opts.showOwner) tile.appendChild(h('span', { class: 'wall-owner', style: 'background:' + cssColor(memberColor(r.owner)), text: initials(r.owner) }));
-      tile.addEventListener('click', function () { openDetail(r.id); });
-      wall.appendChild(tile);
-    });
-    var sizes = h('div', { class: 'chips wall-sizes' }, h('span', { class: 'small muted', text: 'Tile size' }),
-      [['s', 'S'], ['m', 'M'], ['l', 'L']].map(function (p) {
-        return h('button', { type: 'button', class: 'chip text-only' + (size === p[0] ? ' active' : ''), text: p[1], 'aria-label': 'Tile size ' + p[1],
-          onclick: function () { store.set('wallSize', p[0]); render(); } });
-      }));
-    return h('div', { class: 'view view-wall' }, sizes, wall);
   }
 
   /* Coverflow: one cover faces you, the rest angle away with reflections. */

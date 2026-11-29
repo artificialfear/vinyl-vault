@@ -41,6 +41,11 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* No phone tap-highlight box (blue on Android, gray on iPhone), and taps on records/controls never select text. */
+html { -webkit-tap-highlight-color: transparent; }
+button, .card, .view, .tabs, .chips, .seg, .view-switch, .nav-bar, .toolbar, .stats, .reel-frame, .ov-strip, .venn, .wax-box, .topbar {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.card:active, .result:active, .tl-cover:active, .ov-item:active, .member-btn:active { filter: brightness(.9); transform: scale(.985); }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
 
@@ -320,29 +325,16 @@ label.btn input[type=file] { display: none; }
 /* Crate Flip */
 .flip-bin { position: relative; height: min(440px, 104vw); max-width: 520px; margin: 4px auto 0; perspective: 900px; perspective-origin: 50% -30%; touch-action: pan-x; user-select: none; outline: none; overflow: hidden; isolation: isolate; border-radius: 14px; }
 .flip-stage { position: absolute; inset: 0; transform-style: preserve-3d; }
-.flip-sleeve { position: absolute; left: 50%; bottom: 13%; width: min(270px, 58vw); aspect-ratio: 1; margin-left: calc(min(270px, 58vw) / -2); padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--surface-2);
-  transform-origin: 50% 100%; transition: transform .38s cubic-bezier(.2,.8,.25,1), opacity .3s, filter .3s; box-shadow: 0 -2px 0 rgba(255,255,255,.08), 0 14px 26px rgba(0,0,0,.45); cursor: pointer; }
+.flip-bin { cursor: pointer; overscroll-behavior: contain; }
+.flip-sleeve { pointer-events: none; position: absolute; left: 50%; bottom: 13%; width: min(270px, 58vw); aspect-ratio: 1; margin-left: calc(min(270px, 58vw) / -2); padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--surface-2);
+  transform-origin: 50% 100%; transition: transform .38s cubic-bezier(.2,.8,.25,1), opacity .3s, filter .3s; box-shadow: 0 -2px 0 rgba(255,255,255,.08), 0 14px 26px rgba(0,0,0,.45); }
 .flip-sleeve .cover { width: 100%; height: 100%; }
 .flip-sleeve.front { box-shadow: 0 0 0 2px var(--accent), 0 18px 34px rgba(0,0,0,.5); }
 .flip-front-lip { position: absolute; left: 8%; right: 8%; bottom: 0; height: 24%; z-index: 200; border-radius: 6px 6px 14px 14px; pointer-events: none;
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 92%, #000), var(--surface)); border: 1px solid var(--line); box-shadow: 0 -10px 20px rgba(0,0,0,.35); }
 .flip-front-lip::after { content: ""; position: absolute; left: 50%; top: 22%; width: 26%; height: 22%; transform: translateX(-50%); border-radius: 20px; background: rgba(0,0,0,.35); }
 
-/* Cover Wall */
-.wall-sizes { justify-content: flex-end; align-items: center; margin-bottom: 8px; }
-.wall-sizes .chip { min-height: 32px; padding: 4px 12px; }
-.wall { display: grid; gap: 0; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
-.wall-s { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
-.wall-m { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
-.wall-l { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
-.wall-tile { position: relative; padding: 0; border: 0; background: var(--surface-2); aspect-ratio: 1; overflow: hidden; cursor: pointer; }
-.wall-tile .cover { width: 100%; height: 100%; transition: transform .25s; }
-.wall-tile:hover .cover, .wall-tile:focus-visible .cover { transform: scale(1.06); }
-.wall-cap { position: absolute; inset: auto 0 0 0; padding: 18px 8px 6px; background: linear-gradient(transparent, rgba(0,0,0,.85)); color: #fff; text-align: left; display: grid; font-size: .78rem; line-height: 1.2; opacity: 0; transition: opacity .2s; font-family: system-ui, sans-serif; }
-.wall-cap b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wall-cap span { opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wall-tile:hover .wall-cap, .wall-tile:focus-visible .wall-cap { opacity: 1; }
-.wall-s .wall-cap { display: none; }
+/* Owner badge on small covers (Timeline, Family) */
 .wall-owner { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: .62rem; font-weight: 800; color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.5); font-family: system-ui, sans-serif; }
 
 /* Coverflow */

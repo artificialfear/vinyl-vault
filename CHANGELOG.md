@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.2 — 2026-11-29
+- Crate Flip: swipe down to pull the front record toward you and reveal the next one (swipe up goes back).
+- Crate Flip: one tap always opens the front record, even right after flipping. It no longer needs a second tap or flips back with a flash.
+- Cover Wall removed, so the four views (Grid, Crate, Flow, Timeline) fit in one row.
+- No more blue or gray box where you tap, and tapping records no longer selects text.
+- Synthwave: the background stays put while scrolling, with no dark gaps on iPhone.
+
 ## 1.6.0 — 2026-11-29
 - New ways to see your collection (switcher above the records, in My Crate and Family): Grid, Crate Flip (flip through a 3D bin), Cover Wall (edge-to-edge covers, three tile sizes), Flow (an iPod-style carousel) and Timeline (by decade and year, with a chart to jump around).
 - My Crate's toolbar is one row now: search, shelf and sort live in "Filter & sort", with chips showing any active filters. Refresh moved to More….

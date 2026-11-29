@@ -40,6 +40,12 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - Picker weight: never played = 10; otherwise 1 + days since last play / 14 (cap 12); played within a day = 0.05. It avoids repeating the last pick.
   - Year in Wax uses a new backend action `myPlays` (Plays rows for the owner, latest 5,000). The story uses #modal with .wax-modal.
   - Family overlap matches albums by normalized artist + title (not Discogs id), so different pressings count as "both".
+- 1.6.1/1.6.2 (Mat's phone feedback, 2026-11-29):
+  - Cover Wall removed; validView() maps a saved 'wall' to grid. The .wall-owner badge class is still used by Timeline and Family.
+  - Crate Flip swipe: down = next (attachNav opts.swipeDownIsNext); wheel and keys unchanged.
+  - Crate Flip taps: sleeves are pointer-events:none pictures, and a click anywhere on .flip-bin opens list[idx]. Root cause (verified): in the ~100 ms after a flip, hit-testing during the 3D transition landed on empty space or on the record falling away, so taps were lost or flipped back (the "flash"). Click suppression after a swipe now expires after 400 ms, so it can never eat a later real tap.
+  - Global: html -webkit-tap-highlight-color transparent; buttons/cards/views user-select:none (Android's blue tap box and accidental double-tap selection). :active press effect instead.
+  - Synthwave: iOS ignores background-attachment: fixed, so the sky gradient is on the fixed .fx layer (inset -30vh 0), html background is #0d0221, and body is transparent.
 - `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
 
 ## Security notes

@@ -106,20 +106,44 @@ def main():
             page.focus('.flip-bin')
             page.keyboard.press('ArrowDown'); page.wait_for_timeout(450)
             check('3 / 14' in page.inner_text('.view-info'), 'keyboard flips too')
-            page.click('.flip-sleeve.front')
+            page.click('.flip-bin')
             page.wait_for_selector('dialog[open] .modal-head')
             here = page.inner_text('dialog .modal-head h2')
             page.click('dialog [aria-label=Close]')
             check(front_title(page) == here, 'tapping the front record opens it, and the position survives closing')
 
-            # Cover Wall
-            page.click('.view-btn[title="Wall"]')
-            page.wait_for_selector('.wall-tile')
-            check(page.locator('.wall-tile').count() == 14, 'wall shows every cover')
-            page.screenshot(path=os.path.join(SHOTS, '%s-04-wall.png' % label))
-            page.click('.wall-sizes .chip:has-text("S")')
-            check(page.locator('.wall.wall-s').count() == 1, 'tile size switch works')
-            page.click('.wall-sizes .chip:has-text("M")')
+            # Swipe direction: pull down = next, push up = previous
+            bb = page.locator('.flip-bin').bounding_box()
+            cx, cy = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] * 0.4
+            start = page.inner_text('.vi-meta')
+            page.mouse.move(cx, cy); page.mouse.down(); page.mouse.move(cx, cy + 60, steps=4); page.mouse.move(cx, cy + 130, steps=4); page.mouse.up()
+            page.wait_for_timeout(450)
+            after_down = page.inner_text('.vi-meta')
+            check(after_down.startswith('4 / 14') and start.startswith('3 / 14'), 'swipe DOWN reveals the next record (%s → %s)' % (start.split(' ·')[0], after_down.split(' ·')[0]))
+            check(not page.evaluate("document.getElementById('modal').open"), 'a swipe never opens the record')
+            page.mouse.move(cx, cy + 130); page.mouse.down(); page.mouse.move(cx, cy + 60, steps=4); page.mouse.move(cx, cy, steps=4); page.mouse.up()
+            page.wait_for_timeout(450)
+            check(page.inner_text('.vi-meta').startswith('3 / 14'), 'swipe UP goes back')
+
+            # A quick tap right after a flip opens the new front record in ONE tap (was: lost tap / flip back)
+            for delay in (30, 90, 160):
+                page.click('.nav-bar .nav-arrow >> nth=1')
+                page.wait_for_timeout(delay)
+                expected = page.inner_text('.view-info .vi-title')
+                page.mouse.click(cx, cy)
+                try:
+                    page.wait_for_selector('dialog[open] .modal-head', timeout=1500)
+                    got = page.inner_text('dialog .modal-head h2')
+                except Exception:
+                    got = None
+                check(got == expected, 'tap %dms after flipping opens "%s" in one tap (got %s)' % (delay, expected, got))
+                if got:
+                    page.click('dialog [aria-label=Close]')
+                    page.wait_for_timeout(200)
+
+            check(page.locator('.view-btn').count() == 4, 'four views: Grid, Crate, Flow, Timeline (no Cover Wall)')
+            sw = page.locator('.view-switch').bounding_box()
+            check(page.evaluate("(() => { const s = document.querySelector('.view-switch'); return s.scrollWidth <= s.clientWidth + 1; })()"), 'all four view buttons fit without scrolling')
 
             # Coverflow
             page.click('.view-btn[title="Flow"]')
@@ -190,8 +214,8 @@ def main():
 
             # Family tab uses views too
             page.click('#tabs >> text=Family')
-            page.click('.view-btn[title="Wall"]')
-            check(page.locator('.wall-tile .wall-owner').count() > 0, 'family wall shows owner badges')
+            page.click('.view-btn[title="Timeline"]')
+            check(page.locator('.tl-cover .wall-owner').count() > 0, 'family timeline shows owner badges')
             ctx.close()
 
         # Theme spot checks
@@ -214,6 +238,33 @@ def main():
             page.screenshot(path=os.path.join(SHOTS, 'theme-%s-wax.png' % t))
             ctx.close()
         check(True, 'theme screenshots captured')
+
+        # Phone polish: no tap highlight, records/controls not text-selectable, Synthwave sky pinned to the screen
+        seed()
+        ctx, page = new_page(browser, {'width': 390, 'height': 844}, theme='synthwave')
+        page.goto(url); page.wait_for_selector('.card')
+        st = page.evaluate('''(() => { const c = getComputedStyle(document.querySelector('.card')); const fx = document.querySelector('.fx').getBoundingClientRect();
+          return { tap: getComputedStyle(document.documentElement).webkitTapHighlightColor, cardTap: c.webkitTapHighlightColor, sel: c.userSelect || c.webkitUserSelect,
+                   bodyAttach: getComputedStyle(document.body).backgroundAttachment, bodyBg: getComputedStyle(document.body).backgroundImage,
+                   htmlBg: getComputedStyle(document.documentElement).backgroundColor, fxPos: getComputedStyle(document.querySelector('.fx')).position, fxTop: fx.top, fxBottom: fx.bottom, vh: innerHeight }; })()''')
+        check(st['tap'] in ('rgba(0, 0, 0, 0)', 'transparent') and st['cardTap'] in ('rgba(0, 0, 0, 0)', 'transparent'), 'tap highlight off (%s)' % st['cardTap'])
+        check(st['sel'] == 'none', 'record cards are not text-selectable')
+        check(st['bodyBg'] == 'none' and st['fxPos'] == 'fixed', 'synthwave sky is on a screen-pinned layer, not a scrolling body background')
+        check(st['fxTop'] < 0 and st['fxBottom'] > st['vh'], 'sky layer extends past both screen edges (rubber-band safe)')
+        check(st['htmlBg'] == 'rgb(13, 2, 33)', 'page color under the sky is Synthwave purple, not black (%s)' % st['htmlBg'])
+        page.mouse.wheel(0, 2500); page.wait_for_timeout(400)
+        page.screenshot(path=os.path.join(SHOTS, 'synthwave-scrolled.png'))
+        top_after = page.evaluate("document.querySelector('.fx').getBoundingClientRect().top")
+        check(abs(top_after - st['fxTop']) < 1, 'sky stays put while the page scrolls')
+        ctx.close()
+
+        # A device that had Cover Wall saved falls back to Grid
+        seed()
+        ctx, page = new_page(browser, {'width': 390, 'height': 844})
+        page.add_init_script("localStorage.setItem('vv.view.mine', JSON.stringify('wall'));")
+        page.goto(url); page.wait_for_selector('.card')
+        check(page.locator('.view-btn.active[title="Grid"]').count() == 1, 'saved "wall" view falls back to Grid')
+        ctx.close()
 
         # Reduced motion: picker lands instantly
         seed()
