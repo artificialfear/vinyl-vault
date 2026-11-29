@@ -76,5 +76,5 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 
 ## Open items
 - [x] Repo, Pages, Sheet + script, web app deployed (Execute as mathew.t.graham@gmail.com, Anyone). Deployment description "Vinyl Vault 1.0.0". Future code updates: Manage deployments > edit > New version, never New deployment.
-- [ ] Mat to deploy backend 1.5.0 (uploadCover) as a New version and click Authorize access for Drive. Until then, saving a cover photo fails with "Unknown action".
+- [x] Backend 1.5.0 deployed 2026-11-29 as Version 5 of the existing deployment ("Vinyl Vault 1.5.0 backend (cover photo uploads)"). Live code matched 1.4.0 in the repo before replacing. Drive scope shows on the project and setup ran with no new consent prompt.
 - [ ] Ideas not built yet: wishlists, play-history view per record, family "what's spinning" feed.
