@@ -57,6 +57,11 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - update/delete call trashOwnCover_(oldUrl), which only trashes files whose parent is the covers folder.
   - Needs the Drive OAuth scope: the 1.5.0 backend deploy required Mat to click Authorize access.
   - Tests: backend (fake DriveApp), ui_cover_test.py (checks the real uploaded JPEG's size, crop, rotation and drag; cancel/remove; shortcut).
+- Auto-crop + enhance (1.9.0, Mat 2026-11-29: built-in detector, Enhance on by default). All client-side; no backend change.
+  - detectCover(canvas): downscale to ≤440px, per-channel blur (keeps border values), strongest-channel Sobel with angle (4px border band ignored), gradient-directed Hough (±4°), 48 lines with NMS ±5°/±4 rho. Pairs near-parallel line families, crosses them (≥55°), keeps convex quads with area 10–97%, aspect ≥0.6, not the photo's own frame. Scores oriented edge support (min/mean), penalizes edges that continue past the corners (extSupport, 18% extension; >0.55 rejects — this is what stops stripes/bedspread grids from winning). Returns null rather than a weak guess.
+  - coverPicker is a corner editor: 4 draggable handles + loupe, live 240px preview, Rotate (cycles corner order), Auto-detect, Whole photo. Null detection → centered 80% square + "Couldn't spot the edges" message. Source capped at 2000px.
+  - warpToSquare: homography (squareToQuad) + bilinear sampling to 900×900. enhanceImage: per-channel levels (percentile stretch, removes color casts) + light unsharp mask. Enhance switch stored in vv.enhance (default on).
+  - Tests: ui_cover_test.py uses synthetic photos (cover on wood, dim/yellow-cast version, busy fallback) plus tests/hard_photos.py (tilted on a checkered bedspread → must return null, frame-filling striped cover, dark-on-dark). window.__vvDetect is exposed while the form is open for these tests. Not yet tried against Mat's real phone photos — glare isn't handled.
 - `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
 
 ## Security notes
@@ -65,10 +70,11 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - The UI builds all data into the DOM with textContent. Cover URLs must be https.
 
 ## Tests
-- `node tests/backend.test.js`: 21 tests, Code.gs in a vm with in-memory Sheet/Properties/UrlFetch mocks.
+- `node tests/backend.test.js`: 32 tests, Code.gs in a vm with in-memory Sheet/Properties/UrlFetch mocks.
 - `python3 tests/ui_test.py`: Playwright (channel="chromium") with a fake API, desktop + mobile flows, screenshots in tests/shots/ (gitignored).
 - `python3 tests/ui_add_test.py`: the 1.3.0 add methods. Generates a real EAN-13 image and feeds it to Chromium as a fake camera (--use-file-for-fake-video-capture), so the scanner is tested end to end. Needs `pip install python-barcode pillow` and ffmpeg.
 
 ## Open items
 - [x] Repo, Pages, Sheet + script, web app deployed (Execute as mathew.t.graham@gmail.com, Anyone). Deployment description "Vinyl Vault 1.0.0". Future code updates: Manage deployments > edit > New version, never New deployment.
+- [ ] Mat to deploy backend 1.5.0 (uploadCover) as a New version and click Authorize access for Drive. Until then, saving a cover photo fails with "Unknown action".
 - [ ] Ideas not built yet: wishlists, play-history view per record, family "what's spinning" feed.

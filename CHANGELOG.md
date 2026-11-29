@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0 — 2026-11-29
+- Cover photos now crop themselves. Snap a picture of a record lying on a table and the app finds the sleeve's four corners, straightens it (even if you shot it at an angle) and crops it to a square.
+- Drag any of the four corner dots to fix the crop; a magnifier shows exactly where the corner sits. Buttons to rotate, re-run auto-detect or use the whole photo.
+- Enhance (on by default) brightens dim photos, removes the yellow tint from indoor lights and sharpens a little. You can turn it off, and the app remembers your choice.
+- If the app can't find the edges (busy patterned backgrounds), it puts a square in the middle for you to drag into place instead of guessing wrong.
+
 ## 1.8.0 — 2026-11-29
 - Add your own cover photos. Tap 📷 Add photo in the add/edit form, or 📷 Add cover photo on any record without a cover. Take a picture or pick one from your phone, then drag, zoom and rotate it into a square.
 - Photos are shrunk on your phone and only uploaded when you save. They live in a "Vinyl Vault Covers" folder in Mat's Google Drive.
