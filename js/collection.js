@@ -72,7 +72,7 @@ function renderMine() {
   // One row only: record count + estimated value (Mat, 2026-11-29). Spins show on cards; price paid in each record's details.
   wrap.appendChild(h('div', { class: 'stats stats-2' },
     stat(counterEl(mine.length), mine.length === 1 ? T('countLabel').replace(/s(\b| )/, '$1') : T('countLabel'), 'stat-count'),
-    stat(moneyShort(value), 'est. value', 'stat-value')));
+    valueStat(value)));
 
   if (!mine.length) {
     wrap.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), T('emptyBody'),
@@ -634,6 +634,13 @@ function timelineView(list, opts) {
   if (undated.length) body.appendChild(h('section', { class: 'tl-decade' }, h('h3', { class: 'tl-decade-head' }, h('span', { text: 'Year unknown' }), h('small', { class: 'muted', text: String(undated.length) })), row('?', undated)));
   var summary = decades.length ? 'Spanning ' + decades[0] + 's to ' + decades[decades.length - 1] + 's' + (counts.length ? ' · most from the ' + decades[counts.indexOf(max)] + 's' : '') : 'No release years yet. Add years to see your timeline.';
   return h('div', { class: 'view view-timeline' }, h('p', { class: 'small muted tl-summary', text: summary }), decades.length ? chart : null, body);
+}
+
+/** The est. value box doubles as the way into Value over time. */
+function valueStat(value) {
+  var b = h('button', { type: 'button', class: 'stat stat-value stat-btn', 'aria-label': 'Estimated value ' + moneyShort(value) + '. Show value over time', onclick: openValueHistory },
+    h('b', { text: moneyShort(value) }), h('span', { text: 'est. value' }), h('i', { class: 'stat-chev', 'aria-hidden': 'true', text: '📈' }));
+  return b;
 }
 
 function stat(big, label, cls) {

@@ -213,7 +213,9 @@ function openDetail(id) {
       if (delBtn.getAttribute('data-armed') !== '1') { delBtn.setAttribute('data-armed', '1'); delBtn.textContent = 'Tap again to delete'; return; }
       delBtn.disabled = true;
       api('delete', { owner: state.me, id: r.id }).then(function () {
-        removeLocal(r.id); closeModal(); toast(movie ? 'Movie removed' : 'Record removed'); render();
+        removeLocal(r.id); closeModal(); render();
+        // 1.7.0 backend keeps deletions for 30 days, so Undo (and More… → Recently deleted) can bring it back.
+        toast((movie ? 'Movie' : 'Record') + ' deleted', false, { label: 'Undo', fn: function () { restoreRecord(r.id); } });
       }).catch(function (err) { toast(err.message, true); delBtn.disabled = false; });
     });
     actions.appendChild(delBtn);

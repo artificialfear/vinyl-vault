@@ -60,6 +60,7 @@ function makeEnv(props) {
     return v;
   }
   const ss = {
+    getId: () => 'SS1',
     getSheetByName: n => sheets.find(s => s.getName() === n) || null,
     insertSheet: n => { const s = makeSheet(n); sheets.push(s); return s; },
     getSheets: () => sheets.slice(),
@@ -78,24 +79,40 @@ function makeEnv(props) {
         _folders: folders, _files: files,
         createFolder(name) {
           const id = 'folder' + (++n);
-          const folder = folders[id] = { name, trashed: false, getId: () => id, getName: () => name, getUrl: () => 'https://drive.google.com/drive/folders/' + id, isTrashed: () => folder.trashed,
+          const folder = folders[id] = { name, trashed: false, _files: [], getId: () => id, getName: () => name, getUrl: () => 'https://drive.google.com/drive/folders/' + id, isTrashed: () => folder.trashed,
+            getFiles: () => iter(folder._files.filter(f => !f.trashed)),
             createFile(blob) {
               const fid = 'file' + (++n);
-              const file = files[fid] = { blob, sharing: null, trashed: false, parent: folder, getId: () => fid,
+              const created = new Date(Date.UTC(2026, 0, 1) + n * 1000);
+              const file = files[fid] = { blob, sharing: null, trashed: false, parent: folder, getId: () => fid, getDateCreated: () => created,
                 setSharing(a, p) { file.sharing = a + ':' + p; return file; }, setTrashed(t) { file.trashed = t; return file; },
                 getParents: () => iter([folder]) };
+              folder._files.push(file);
               return file;
             } };
           return folder;
         },
         getFolderById(id) { if (!folders[id]) throw new Error('No folder'); return folders[id]; },
-        getFileById(id) { if (!files[id]) throw new Error('No file'); return files[id]; },
+        getFileById(id) {
+          if (id === 'SS1') return { makeCopy: (name, folder) => { const f = folder.createFile({ name }); f.name = name; return f; } };
+          if (!files[id]) throw new Error('No file'); return files[id];
+        },
         _addStrayFile(id) { const f = files[id] = { trashed: false, getId: () => id, setTrashed(t) { f.trashed = t; }, getParents: () => iter([{ getId: () => 'someOtherFolder' }]) }; return f; }
       };
       return api;
     })(),
+    Logger: { log() {} },
+    ScriptApp: (function () {
+      const triggers = [];
+      return {
+        _triggers: triggers,
+        getProjectTriggers: () => triggers.slice(),
+        deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1),
+        newTrigger: fn => ({ timeBased: () => ({ everyDays: d => ({ atHour: hr => ({ create: () => { const t = { fn, d, hr, getHandlerFunction: () => fn }; triggers.push(t); return t; } }) }) }) })
+      };
+    })(),
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
-    Utilities: { getUuid: () => crypto.randomUUID(), base64Decode: b => Array.from(Buffer.from(b, 'base64')), newBlob: (bytes, mime, name) => ({ bytes, mime, name }) },
+    Utilities: { sleep: ms => { ctx._clock += ms; }, getUuid: () => crypto.randomUUID(), base64Decode: b => Array.from(Buffer.from(b, 'base64')), newBlob: (bytes, mime, name) => ({ bytes, mime, name }) },
     ContentService: {
       MimeType: { JSON: 'json' },
       createTextOutput(s) { return { _s: s, setMimeType() { return this; }, getContent() { return this._s; } }; }
@@ -110,6 +127,7 @@ function makeEnv(props) {
     },
     console
   };
+  ctx._clock = 0;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8'), ctx);
   ctx.setup();
@@ -218,6 +236,17 @@ test('formula-looking text is neutralized and reads back unchanged', () => {
   assert.strictEqual(r.artist, '+44');
   assert.strictEqual(r.title, '=HYPERLINK("x")');
   assert.strictEqual(r.notes, '-M- live');
+});
+
+test('spin, update and value refresh never write formula-looking text raw (bug before 1.7.0)', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 't' }), 'Mat');
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { id: 1, lowest_price: 5 } });
+  const id = addRec(ctx, 'Mat', { artist: '+44', title: '@home', notes: '=HYPERLINK("x")', discogsId: '1' }).record.id;
+  assert.ok(call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id }).ok);
+  assert.ok(call(ctx, { code: CODE, action: 'update', owner: 'Mat', id, record: { shelf: 'B' } }).ok);
+  assert.ok(call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id }).ok);
+  const r = call(ctx, { code: CODE, action: 'list' }).records[0];
+  assert.strictEqual(r.notes, '=HYPERLINK("x")'); assert.strictEqual(r.artist, '+44'); assert.strictEqual(r.title, '@home'); assert.strictEqual(r.spins, 1);
 });
 
 test('readback also strips an apostrophe Sheets kept', () => {
@@ -515,7 +544,10 @@ test('replacing or deleting trashes the old uploaded photo, never other files', 
   call(ctx, { code: CODE, action: 'update', owner: 'Mat', id, record: { shelf: 'X' } });
   assert.strictEqual(fileOf(b).trashed, false, 'unrelated edit keeps the photo');
   call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id });
-  assert.strictEqual(fileOf(b).trashed, true, 'photo trashed with the record');
+  assert.strictEqual(fileOf(b).trashed, false, '1.7.0: photo kept while the record can still be restored');
+  ctx.ss.getSheetByName('Deleted')._data.forEach((row, i) => { if (i) row[0] = '2020-01-01T00:00:00.000Z'; });
+  vm.runInContext('purgeDeleted_()', ctx);
+  assert.strictEqual(fileOf(b).trashed, true, 'photo trashed when the deleted record is purged');
   // A Drive file outside the covers folder is never touched, even if a record points at it.
   const stray = ctx.DriveApp._addStrayFile('strayFile');
   const id2 = addRec(ctx, 'Mat', { artist: 'B', title: 'Linked', coverUrl: 'https://drive.google.com/thumbnail?id=strayFile&sz=w1000' }).record.id;
@@ -685,6 +717,137 @@ test('refreshValue also stores Discogs have/want (rarity); clients may send them
   const added = addRec(ctx, 'Mat', { artist: 'B', title: 'Y', have: '40', want: 'lots' });
   assert.match(added.error, /"want" must be a number/);
   assert.strictEqual(addRec(ctx, 'Mat', { artist: 'B', title: 'Y', have: '40', want: '7' }).record.have, 40);
+});
+
+console.log('Safety net + nightly job (1.7.0)');
+
+function withFakeClock(ctx, start) {
+  ctx._clock = start;
+  vm.runInContext('Date.now = function () { return _clock; };', ctx);
+}
+
+test('delete moves a record to Deleted; owner can list and restore it (same id, same fields)', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  const r = addRec(ctx, 'Mat', { artist: 'Tool', title: 'Lateralus', notes: '=SUM(A1)', pricePaid: '45', shelf: 'A' }).record;
+  assert.ok(call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id: r.id }).ok, 'spinning a record whose notes look like a formula is safe');
+  assert.ok(call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id: r.id }).ok);
+  assert.ok(ctx.ss.getSheetByName('Deleted'), 'Deleted tab created on demand');
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.length, 0);
+  assert.deepStrictEqual(call(ctx, { code: CODE, action: 'deleted', owner: 'Chris' }).records, []);
+  const del = call(ctx, { code: CODE, action: 'deleted', owner: 'Mat' }).records;
+  assert.strictEqual(del.length, 1); assert.strictEqual(del[0].title, 'Lateralus'); assert.ok(del[0].deletedAt);
+  assert.match(call(ctx, { code: CODE, action: 'restore', owner: 'Chris', id: r.id }).error, /own records/);
+  const back = call(ctx, { code: CODE, action: 'restore', owner: 'Mat', id: r.id });
+  assert.ok(back.ok, back.error);
+  const listed = call(ctx, { code: CODE, action: 'list' }).records;
+  assert.strictEqual(listed.length, 1);
+  const x = listed[0];
+  assert.strictEqual(x.id, r.id); assert.strictEqual(x.notes, '=SUM(A1)'); assert.strictEqual(x.pricePaid, 45); assert.strictEqual(x.spins, 1); assert.strictEqual(x.shelf, 'A');
+  assert.strictEqual(call(ctx, { code: CODE, action: 'deleted', owner: 'Mat' }).records.length, 0, 'gone from Deleted after restore');
+  assert.match(call(ctx, { code: CODE, action: 'restore', owner: 'Mat', id: r.id }).error, /can’t be restored/);
+});
+
+test('purge removes deletions older than 30 days, keeps newer ones', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const ids = ['Old', 'New'].map(t => addRec(ctx, 'Mat', { artist: 'A', title: t }).record.id);
+  ids.forEach(id => call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id }));
+  const sh = ctx.ss.getSheetByName('Deleted');
+  sh._data[1][0] = new Date(Date.now() - 31 * 864e5).toISOString();
+  assert.strictEqual(vm.runInContext('purgeDeleted_()', ctx), 1);
+  const left = call(ctx, { code: CODE, action: 'deleted', owner: 'Mat' }).records.map(r => r.title);
+  assert.deepStrictEqual(left, ['New']);
+});
+
+test('installTriggers schedules exactly one nightly job', () => {
+  const ctx = env();
+  vm.runInContext('installTriggers(); installTriggers();', ctx);
+  assert.strictEqual(ctx.ScriptApp._triggers.length, 1);
+  assert.strictEqual(ctx.ScriptApp._triggers[0].fn, 'nightlyJob');
+  assert.strictEqual(ctx.ScriptApp._triggers[0].hr, 3);
+});
+
+test('nightlyJob refreshes the stalest vinyl first, skips movies and fresh ones, fills barcode + rarity', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 't' }), 'Mat');
+  const fetched = [];
+  ctx.UrlFetchApp._handler = (url) => { const id = url.match(/releases\/(\d+)/)[1]; fetched.push(id);
+    return { code: 200, body: { id: +id, title: 'T', lowest_price: 10 + Number(id), community: { have: 50, want: 400 }, identifiers: [{ type: 'Barcode', value: '0 75678-1234-5' }] } }; };
+  const mk = (t, d, extra) => addRec(ctx, 'Mat', Object.assign({ artist: 'A', title: t, discogsId: d }, extra)).record.id;
+  const never = mk('Never', '1');
+  const old = mk('Old', '2', { valueUpdated: '2020-01-01T00:00:00Z' });
+  const fresh = mk('Fresh', '3', { valueUpdated: new Date().toISOString() });
+  addRec(ctx, 'Mat', { media: 'movie', title: 'Movie', discogsId: '4' });
+  mk('NoLink', '');
+  const st = vm.runInContext('nightlyJob()', ctx);
+  assert.deepStrictEqual(fetched, ['1', '2'], 'never-checked first, then oldest; fresh/movie/unlinked skipped');
+  assert.strictEqual(st.refreshed, 2);
+  const recs = call(ctx, { code: CODE, action: 'list' }).records;
+  const n = recs.find(r => r.id === never);
+  assert.strictEqual(n.estValue, 11); assert.strictEqual(n.have, 50); assert.strictEqual(n.want, 400); assert.strictEqual(n.barcode, '07567812345');
+  assert.ok(n.valueUpdated);
+  assert.strictEqual(recs.find(r => r.id === fresh).estValue, '');
+  const ping = call(ctx, { code: CODE, action: 'ping' });
+  assert.strictEqual(ping.nightly.refreshed, 2, 'ping reports the last run');
+  assert.ok(st.snapshot && st.backup, 'first run takes a snapshot and a backup');
+});
+
+test('nightlyJob stops at the time budget and when Discogs says slow down', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 't' }), 'Mat');
+  for (let i = 1; i <= 400; i++) {
+    const sh = ctx.ss.getSheetByName('Records');
+    const headers = sh._data[0];
+    sh._data.push(headers.map(h => ({ id: 'r' + i, owner: 'Mat', artist: 'A', title: 'T' + i, discogsId: String(i), media: 'vinyl', spins: 0 })[h] ?? ''));
+  }
+  withFakeClock(ctx, 1e12);
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { id: 1, lowest_price: 5 } });
+  const st = vm.runInContext('nightlyJob()', ctx);
+  assert.ok(st.refreshed > 200 && st.refreshed < 260, 'about 4.5 min of 1.1 s lookups (' + st.refreshed + ')');
+  assert.strictEqual(st.waiting, 400 - st.refreshed);
+  const ctx2 = withMembers(env({ DISCOGS_TOKEN: 't' }), 'Mat');
+  addRec(ctx2, 'Mat', { artist: 'A', title: 'X', discogsId: '1' }); addRec(ctx2, 'Mat', { artist: 'A', title: 'Y', discogsId: '2' });
+  let calls = 0;
+  ctx2.UrlFetchApp._handler = () => { calls++; return { code: 429, body: {} }; };
+  const st2 = vm.runInContext('nightlyJob()', ctx2);
+  assert.strictEqual(calls, 1, 'stops after the first 429'); assert.strictEqual(st2.refreshed, 0);
+});
+
+test('weekly snapshot + backup happen once a week; backups keep the newest 8', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  addRec(ctx, 'Mat', { artist: 'A', title: 'X', estValue: '20' });
+  addRec(ctx, 'Mat', { artist: 'B', title: 'Y', estValue: '30.5' });
+  addRec(ctx, 'Mat', { artist: 'C', title: 'Z' });
+  addRec(ctx, 'Chris', { media: 'movie', title: 'Alien', estValue: '40' });
+  withFakeClock(ctx, Date.parse('2026-12-06T08:00:00Z'));
+  vm.runInContext('nightlyJob()', ctx);
+  const hist = ctx.ss.getSheetByName('History')._data;
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(hist.slice(1).map(r => r.slice(1)))).sort(), [['Chris', 'movie', 4 - 3, 40], ['Mat', 'vinyl', 3, 50.5]].sort());
+  assert.strictEqual(ctx.ss.getSheetByName('Values')._data.length, 1 + 3, 'one value row per valued record');
+  ctx._clock += 864e5;
+  const st = vm.runInContext('nightlyJob()', ctx);
+  assert.ok(!st.snapshot && !st.backup, 'not again the next day');
+  for (let w = 0; w < 10; w++) { ctx._clock += 7 * 864e5; vm.runInContext('nightlyJob()', ctx); }
+  const folderId = ctx.PropertiesService.getScriptProperties().getProperty('BACKUPS_FOLDER_ID');
+  const folder = ctx.DriveApp.getFolderById(folderId);
+  assert.strictEqual(folder._files.filter(f => !f.trashed).length, 8, 'newest 8 backups kept');
+  assert.strictEqual(folder._files.length, 11);
+  assert.match(folder._files[0].name, /^Vinyl Vault backup \d{4}-\d\d-\d\d$/);
+});
+
+test('history: my totals over time + biggest risers/fallers vs about a month ago', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  const a = addRec(ctx, 'Mat', { artist: 'A', title: 'Riser', estValue: '80' }).record.id;
+  const b = addRec(ctx, 'Mat', { artist: 'B', title: 'Faller', estValue: '15' }).record.id;
+  const c = addRec(ctx, 'Mat', { artist: 'C', title: 'Same', estValue: '20' }).record.id;
+  vm.runInContext('sheet_("history"); sheet_("values");', ctx);
+  const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  const H = ctx.ss.getSheetByName('History')._data, V = ctx.ss.getSheetByName('Values')._data;
+  H.push([day(60), 'Mat', 'vinyl', 3, 90], [day(30), 'Mat', 'vinyl', 3, 100], [day(2), 'Mat', 'vinyl', 3, 115], [day(2), 'Chris', 'vinyl', 1, 5], [day(2), 'Mat', 'movie', 1, 9]);
+  V.push([day(60), a, 40], [day(30), a, 50], [day(2), a, 75], [day(30), b, 30], [day(30), c, 20]);
+  const out = call(ctx, { code: CODE, action: 'history', owner: 'Mat', media: 'vinyl' });
+  assert.ok(out.ok, out.error);
+  assert.deepStrictEqual(out.points.map(p => p.value), [90, 100, 115], 'only my vinyl totals, oldest first');
+  assert.deepStrictEqual(out.risers.map(r => [r.title, r.from, r.to, r.change]), [['Riser', 50, 80, 30]], 'compared with the snapshot ~a month ago');
+  assert.deepStrictEqual(out.fallers.map(r => [r.title, r.change]), [['Faller', -15]]);
+  assert.strictEqual(call(ctx, { code: CODE, action: 'history', owner: 'Mat', media: 'movie' }).points.length, 1);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

@@ -1034,6 +1034,8 @@ function openMore() {
     items.push(item('Fill in missing movie details', thin.length + ' movie' + (thin.length === 1 ? ' is' : 's are') + ' missing a director, runtime or poster.',
       function () { startBulkUpdate(thin.map(function (r) { return r.id; }), 'Filling in movie details', fillMovieDetails, 250); }, !thin.length));
   }
+  items.push(item('Recently deleted', 'Bring back anything deleted in the last 30 days.', openDeleted));
+  items.push(item('Value over time', L('How your crate’s value has changed, and which records went up or down.', 'How your shelf’s value has changed.'), openValueHistory));
   items.push(item('Refresh', L('Pull the latest records from the family Sheet.', 'Pull the latest from the family Sheet.'), function () { loadAll().then(function () { toast('Up to date'); }); }));
   items.push(item('Export CSV', L('Download your crate as a spreadsheet file.', 'Download your movie shelf as a spreadsheet file.'), exportCsv, !mine.length));
   items.push(item('Invite family', 'Copy a link that signs family in without the passcode.', openInvite));

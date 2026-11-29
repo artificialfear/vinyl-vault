@@ -611,3 +611,26 @@ label.btn input[type=file] { display: none; }
 .spine.spine-4k { background: linear-gradient(90deg, rgba(255,255,255,.05), rgba(255,255,255,.14) 20%, rgba(0,0,0,0) 45%), #141414; color: #f5d76e; box-shadow: inset 0 3px 0 #d4af37; }
 .spine.spine-dvd { background: linear-gradient(90deg, rgba(0,0,0,.3), rgba(255,255,255,.1) 20%, rgba(0,0,0,0) 45%), #2b2b2b; }
 .spine.spine-steel { background: linear-gradient(90deg, #6f767e, #eef1f4 30%, #9aa1a8 55%, #d9dde1 80%, #6f767e); color: #15181b; }
+
+/* Value over time + Recently deleted (1.13.0) */
+.stat-btn { position: relative; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.stat-btn .stat-chev { position: absolute; right: 10px; top: 10px; font-style: normal; font-size: .9rem; opacity: .75; }
+.vh-chart-wrap { background: var(--surface-2); border-radius: 12px; padding: 8px; }
+.vh-chart { width: 100%; height: auto; display: block; }
+.vh-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+.vh-area { fill: var(--accent); opacity: .14; }
+.vh-dot { fill: var(--accent); }
+.vh-dot.live { fill: var(--surface); stroke: var(--accent); stroke-width: 2.5; }
+.vh-label { fill: var(--muted); font: 600 10px system-ui, sans-serif; }
+.vh-summary { font-weight: 800; margin: 10px 2px; }
+.vh-moves h3 { margin: 14px 0 6px; font-size: 1rem; }
+.vh-move, .deleted-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; width: 100%; padding: 6px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.vh-move:hover { background: var(--surface-2); }
+.vh-move .cover, .deleted-cover .cover { border-radius: 4px; }
+.vh-move-main, .deleted-main { display: grid; min-width: 0; }
+.vh-move-main .r-title, .deleted-main .r-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vh-delta { font-weight: 800; }
+.vh-delta.up { color: #2e9d52; }
+.vh-delta.down { color: var(--danger, #c0392b); }
+.deleted-row { cursor: default; border-bottom: 1px solid var(--line); border-radius: 0; }
+.deleted-row:last-child { border-bottom: 0; }

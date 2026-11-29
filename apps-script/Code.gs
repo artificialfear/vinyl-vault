@@ -15,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.6.0';
+var VV_VERSION = '1.7.0';
 
 var SHEETS = {
   records: {
@@ -29,8 +29,16 @@ var SHEETS = {
       'have', 'want']
   },
   members: { name: 'Members', headers: ['name', 'color', 'addedAt'] },
-  plays: { name: 'Plays', headers: ['recordId', 'owner', 'playedAt'] }
+  plays: { name: 'Plays', headers: ['recordId', 'owner', 'playedAt'] },
+  // 1.7.0. These tabs create themselves the first time they're needed.
+  deleted: { name: 'Deleted', headers: null },   // ['deletedAt'] + the Records columns (set below)
+  history: { name: 'History', headers: ['date', 'owner', 'media', 'count', 'value'] },
+  values: { name: 'Values', headers: ['date', 'recordId', 'estValue'] }
 };
+SHEETS.deleted.headers = ['deletedAt'].concat(SHEETS.records.headers);
+var AUTO_TABS = { deleted: true, history: true, values: true };
+var RESTORE_DAYS = 30;
+var BACKUPS_TO_KEEP = 8;
 
 var NUMERIC_FIELDS = { pricePaid: true, estValue: true, spins: true, have: true, want: true };
 
@@ -83,9 +91,9 @@ function handle_(req) {
 
   switch (req.action) {
     case 'ping':
-      return { ok: true, version: VV_VERSION, discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN') };
+      return { ok: true, version: VV_VERSION, discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN'), nightly: nightlyStatus_() };
     case 'list':
-      return { ok: true, members: readMembers_(), records: readRecords_(), discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN') };
+      return { ok: true, members: readMembers_(), records: readRecords_(), discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN'), nightly: nightlyStatus_() };
     case 'addMember':
       return withLock_(function () { return addMember_(req.name); });
     case 'add':
@@ -98,6 +106,12 @@ function handle_(req) {
       return uploadCover_(req.owner, req.data, req.mime);
     case 'delete':
       return withLock_(function () { return deleteRecord_(req.owner, req.id); });
+    case 'deleted':
+      return { ok: true, records: deletedFor_(req.owner) };
+    case 'restore':
+      return withLock_(function () { return restoreRecord_(req.owner, req.id); });
+    case 'history':
+      return historyFor_(req.owner, req.media);
     case 'spin':
       return withLock_(function () { return spinRecord_(req.owner, req.id); });
     case 'myPlays':
@@ -318,9 +332,75 @@ function deleteRecord_(owner, id) {
   owner = requireMember_(owner);
   var found = findRecordRow_(id);
   if (found.record.owner !== owner) throw new Error('You can only delete your own records.');
+  // 1.7.0: keep it in the Deleted tab for 30 days (restorable); its uploaded photo is only trashed when it's purged.
+  var row = { deletedAt: nowIso_() };
+  SHEETS.records.headers.forEach(function (h) { row[h] = found.record[h]; });
+  sheet_('deleted').appendRow(SHEETS.deleted.headers.map(function (h) { return row[h] === undefined ? '' : escapeForSheet_(row[h]); }));
   sheet_('records').deleteRow(found.rowIndex);
-  trashOwnCover_(found.record.coverUrl);
   return { ok: true, id: id };
+}
+
+/** Re-apply the formula guard to values read back from the sheet (they were unescaped on read). */
+function escapeForSheet_(v) {
+  if (typeof v !== 'string') return v;
+  return /^[=+\-@]/.test(v) && !/^-?\d/.test(v) ? "'" + v : v;
+}
+
+/** The caller's deleted records from the last 30 days, newest first. */
+function deletedFor_(owner) {
+  owner = requireMember_(owner);
+  var cutoff = Date.now() - RESTORE_DAYS * 864e5;
+  return readTable_('deleted').filter(function (r) { return r.id && String(r.owner) === owner && Date.parse(r.deletedAt) >= cutoff; })
+    .map(function (r) {
+      var rec = normalizeRecord_(r);
+      rec.deletedAt = r.deletedAt instanceof Date ? r.deletedAt.toISOString() : String(r.deletedAt);
+      return rec;
+    })
+    .sort(function (a, b) { return String(b.deletedAt).localeCompare(String(a.deletedAt)); });
+}
+
+function findDeletedRow_(id) {
+  var sh = sheet_('deleted');
+  var values = sh.getDataRange().getValues(), headers = values[0], idCol = headers.indexOf('id');
+  for (var i = values.length - 1; i >= 1; i--) {
+    if (String(values[i][idCol]) === String(id)) {
+      var rec = {};
+      headers.forEach(function (h, c) { rec[h] = values[i][c]; });
+      return { rowIndex: i + 1, record: rec };
+    }
+  }
+  return null;
+}
+
+function restoreRecord_(owner, id) {
+  owner = requireMember_(owner);
+  var found = findDeletedRow_(id);
+  if (!found) throw new Error('That record can’t be restored any more (it was deleted over ' + RESTORE_DAYS + ' days ago).');
+  if (String(found.record.owner) !== owner) throw new Error('You can only restore your own records.');
+  var rec = normalizeRecord_(found.record);
+  rec.updatedAt = nowIso_();
+  sheet_('records').appendRow(SHEETS.records.headers.map(function (h) { return rec[h] === undefined ? '' : escapeForSheet_(rec[h]); }));
+  sheet_('deleted').deleteRow(found.rowIndex);
+  return { ok: true, record: rec };
+}
+
+/** Remove deleted records older than 30 days for good (and their uploaded photos, unless a live record uses the same one). */
+function purgeDeleted_() {
+  var sh = sheet_('deleted');
+  var values = sh.getDataRange().getValues();
+  if (values.length < 2) return 0;
+  var headers = values[0], at = headers.indexOf('deletedAt'), cov = headers.indexOf('coverUrl');
+  var cutoff = Date.now() - RESTORE_DAYS * 864e5, live = {}, n = 0;
+  readRecords_().forEach(function (r) { if (r.coverUrl) live[r.coverUrl] = true; });
+  for (var i = values.length - 1; i >= 1; i--) {
+    var t = values[i][at] instanceof Date ? values[i][at].getTime() : Date.parse(values[i][at]);
+    if (isNaN(t) || t >= cutoff) continue;
+    var url = String(values[i][cov] || '');
+    sh.deleteRow(i + 1);
+    if (url && !live[url]) trashOwnCover_(url);
+    n++;
+  }
+  return n;
 }
 
 /* ------------------------------------------------------------------ */
@@ -452,8 +532,9 @@ function findRecordRow_(id) {
 
 function writeRecordRow_(rowIndex, rec) {
   var headers = SHEETS.records.headers;
+  // Values read back from the sheet were unescaped, so re-apply the formula guard on every write (spin/update/refresh).
   sheet_('records').getRange(rowIndex, 1, 1, headers.length).setValues([headers.map(function (h) {
-    return rec[h] === undefined ? '' : rec[h];
+    return rec[h] === undefined ? '' : escapeForSheet_(rec[h]);
   })]);
 }
 
@@ -615,6 +696,7 @@ function discogsRelease_(id) {
       return { position: t.position || '', title: t.title || '', duration: t.duration || '' };
     })),
     lowestPrice: (r.lowest_price === null || r.lowest_price === undefined) ? '' : Number(r.lowest_price),
+    barcode: ((r.identifiers || []).filter(function (x) { return /barcode/i.test(x.type || ''); })[0] || {}).value || '',
     have: r.community && r.community.have !== undefined ? Number(r.community.have) || 0 : '',
     want: r.community && r.community.want !== undefined ? Number(r.community.want) || 0 : '',
     numForSale: r.num_for_sale || 0
@@ -636,18 +718,23 @@ function refreshValue_(owner, id) {
   var rel = discogsRelease_(found.record.discogsId);
   return withLock_(function () {
     var fresh = findRecordRow_(id);
-    var rec = fresh.record;
-    if (rel.lowestPrice !== '') rec.estValue = rel.lowestPrice;
-    if (rel.have !== '') { rec.have = rel.have; rec.want = rel.want; }
-    // Fill gaps left by imports, never overwrite what the owner typed.
-    ['coverUrl', 'tracklist', 'year', 'label', 'catno', 'country', 'format'].forEach(function (f) {
-      if (!rec[f] && rel[f]) rec[f] = f === 'tracklist' ? cleanTracklist_(rel[f]) : (f === 'coverUrl' ? rel[f] : cleanText_(rel[f], 300));
-    });
-    rec.valueUpdated = nowIso_();
-    rec.updatedAt = rec.valueUpdated;
+    var rec = applyRelease_(fresh.record, rel);
     writeRecordRow_(fresh.rowIndex, rec);
     return { ok: true, record: normalizeRecord_(rec), noListings: rel.lowestPrice === '' };
   });
+}
+
+/** Copy a fresh Discogs lookup onto a record: value, rarity, barcode, and any blanks left by imports. */
+function applyRelease_(rec, rel) {
+  if (rel.lowestPrice !== '') rec.estValue = rel.lowestPrice;
+  if (rel.have !== '') { rec.have = rel.have; rec.want = rel.want; }
+  // Fill gaps left by imports, never overwrite what the owner typed.
+  ['coverUrl', 'tracklist', 'year', 'label', 'catno', 'country', 'format', 'barcode'].forEach(function (f) {
+    if (!rec[f] && rel[f]) rec[f] = f === 'tracklist' ? cleanTracklist_(rel[f]) : (f === 'coverUrl' ? rel[f] : (f === 'barcode' ? String(rel[f]).replace(/\D/g, '').slice(0, 14) : cleanText_(rel[f], 300)));
+  });
+  rec.valueUpdated = nowIso_();
+  rec.updatedAt = rec.valueUpdated;
+  return rec;
 }
 
 /* ------------------------------------------------------------------ */
@@ -773,12 +860,145 @@ function parseDiscTitle_(t) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Nightly job (1.7.0): values + rarity, weekly snapshots, backups      */
+/* ------------------------------------------------------------------ */
+
+var NIGHTLY_BUDGET_MS = 4.5 * 60 * 1000;   // Apps Script stops a run at 6 minutes
+var REFRESH_EVERY_DAYS = 6;                 // a record's value is re-checked at most about weekly
+var DISCOGS_GAP_MS = 1100;                  // stays under Discogs' 60 requests a minute
+
+/** Run once from the editor (pick installTriggers > Run) to schedule nightlyJob every night around 3 am. */
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'nightlyJob') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('nightlyJob').timeBased().everyDays(1).atHour(3).create();
+  Logger.log('Nightly job scheduled (about 3 am every day).');
+  return 'scheduled';
+}
+
+/** Every night: purge old deletions, weekly snapshot + Sheet backup, then refresh as many Discogs values as time allows. */
+function nightlyJob() {
+  var started = Date.now(), props = PropertiesService.getScriptProperties();
+  var status = { at: nowIso_(), refreshed: 0, failed: 0, purged: 0, snapshot: false, backup: false };
+  var week = 6.5 * 864e5;
+  try {
+    status.purged = withLock_(purgeDeleted_);
+    if (Date.now() - Number(props.getProperty('LAST_SNAPSHOT') || 0) > week) {
+      withLock_(snapshot_); props.setProperty('LAST_SNAPSHOT', String(Date.now())); status.snapshot = true;
+    }
+    if (Date.now() - Number(props.getProperty('LAST_BACKUP') || 0) > week) {
+      try { backupSheet_(); props.setProperty('LAST_BACKUP', String(Date.now())); status.backup = true; }
+      catch (e) { status.backupError = String(e && e.message || e).slice(0, 200); }
+    }
+    if (props.getProperty('DISCOGS_TOKEN')) {
+      var cutoff = Date.now() - REFRESH_EVERY_DAYS * 864e5;
+      var due = readRecords_().filter(function (r) {
+        return r.media !== 'movie' && r.discogsId && !(Date.parse(r.valueUpdated) > cutoff);
+      }).sort(function (a, b) { return (Date.parse(a.valueUpdated) || 0) - (Date.parse(b.valueUpdated) || 0); });
+      for (var i = 0; i < due.length; i++) {
+        if (Date.now() - started > NIGHTLY_BUDGET_MS) break;
+        var rel;
+        try { rel = discogsRelease_(due[i].discogsId); }
+        catch (e) { status.failed++; if (/busy/i.test(e.message)) break; continue; }
+        try {
+          withLock_(function () {
+            var fresh = findRecordRow_(due[i].id);
+            writeRecordRow_(fresh.rowIndex, applyRelease_(fresh.record, rel));
+          });
+          status.refreshed++;
+        } catch (e) { status.failed++; }
+        Utilities.sleep(DISCOGS_GAP_MS);
+      }
+      status.waiting = Math.max(0, due.length - status.refreshed - status.failed);
+    }
+  } catch (e) {
+    status.error = String(e && e.message || e).slice(0, 200);
+  }
+  props.setProperty('NIGHTLY_STATUS', JSON.stringify(status));
+  return status;
+}
+
+function nightlyStatus_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('NIGHTLY_STATUS') || 'null'); } catch (e) { return null; }
+}
+
+/** Weekly totals per member and media (History), plus each valued record's value (Values). */
+function snapshot_() {
+  var date = nowIso_().slice(0, 10), totals = {}, vals = [];
+  readRecords_().forEach(function (r) {
+    var k = r.owner + '|' + r.media;
+    totals[k] = totals[k] || { count: 0, value: 0 };
+    totals[k].count++;
+    if (r.estValue !== '') { totals[k].value += Number(r.estValue) || 0; vals.push([date, r.id, Number(r.estValue)]); }
+  });
+  var rows = Object.keys(totals).map(function (k) {
+    var p = k.split('|');
+    return [date, p[0], p[1], totals[k].count, Math.round(totals[k].value * 100) / 100];
+  });
+  var hs = sheet_('history'), vs = sheet_('values');
+  if (rows.length) hs.getRange(hs.getLastRow() + 1, 1, rows.length, 5).setValues(rows);
+  if (vals.length) vs.getRange(vs.getLastRow() + 1, 1, vals.length, 3).setValues(vals);
+  return rows.length;
+}
+
+/** Totals over time for the caller + biggest value changes since about a month ago (or the oldest snapshot). */
+function historyFor_(owner, media) {
+  owner = requireMember_(owner);
+  media = media === 'movie' ? 'movie' : 'vinyl';
+  var points = readTable_('history').filter(function (r) { return String(r.owner) === owner && String(r.media || 'vinyl') === media; })
+    .map(function (r) { return { date: r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10), count: Number(r.count) || 0, value: Number(r.value) || 0 }; })
+    .sort(function (a, b) { return a.date.localeCompare(b.date); });
+  var mine = {};
+  readRecords_().forEach(function (r) { if (r.owner === owner && r.media === media) mine[r.id] = r; });
+  // Compare with the latest snapshot that's at least 4 weeks old; if there isn't one yet, the oldest snapshot.
+  var monthAgo = new Date(Date.now() - 28 * 864e5).toISOString().slice(0, 10), snaps = {}, past = {};
+  readTable_('values').forEach(function (v) {
+    var id = String(v.recordId);
+    if (!mine[id]) return;
+    (snaps[id] = snaps[id] || []).push({ date: v.date instanceof Date ? v.date.toISOString().slice(0, 10) : String(v.date).slice(0, 10), value: Number(v.estValue) || 0 });
+  });
+  Object.keys(snaps).forEach(function (id) {
+    var list = snaps[id].sort(function (a, b) { return a.date.localeCompare(b.date); });
+    var old = list.filter(function (x) { return x.date <= monthAgo; });
+    past[id] = old.length ? old[old.length - 1] : list[0];
+  });
+  var changes = Object.keys(past).map(function (id) {
+    var r = mine[id], now = Number(r.estValue) || 0;
+    return { id: id, title: r.title, artist: r.artist, coverUrl: r.coverUrl, from: past[id].value, to: now, since: past[id].date, change: Math.round((now - past[id].value) * 100) / 100 };
+  }).filter(function (c) { return c.change !== 0 && c.since < nowIso_().slice(0, 10); });
+  changes.sort(function (a, b) { return b.change - a.change; });
+  return { ok: true, points: points, risers: changes.filter(function (c) { return c.change > 0; }).slice(0, 5),
+    fallers: changes.filter(function (c) { return c.change < 0; }).reverse().slice(0, 5), nightly: nightlyStatus_() };
+}
+
+/** Copy the whole Sheet into a "Vinyl Vault Backups" Drive folder; keep the newest 8 copies. */
+function backupSheet_() {
+  var props = PropertiesService.getScriptProperties();
+  var folder = null, id = props.getProperty('BACKUPS_FOLDER_ID');
+  if (id) { try { folder = DriveApp.getFolderById(id); if (folder.isTrashed()) folder = null; } catch (e) { folder = null; } }
+  if (!folder) { folder = DriveApp.createFolder('Vinyl Vault Backups'); props.setProperty('BACKUPS_FOLDER_ID', folder.getId()); }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  DriveApp.getFileById(ss.getId()).makeCopy('Vinyl Vault backup ' + nowIso_().slice(0, 10), folder);
+  var files = [], it = folder.getFiles();
+  while (it.hasNext()) files.push(it.next());
+  files.sort(function (a, b) { return b.getDateCreated().getTime() - a.getDateCreated().getTime(); });
+  files.slice(BACKUPS_TO_KEEP).forEach(function (f) { f.setTrashed(true); });
+  return files.length;
+}
+
+/* ------------------------------------------------------------------ */
 /* Helpers                                                              */
 /* ------------------------------------------------------------------ */
 
 var headersChecked_ = {};
 function sheet_(key) {
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS[key].name);
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SHEETS[key].name);
+  if (!sh && AUTO_TABS[key]) {
+    sh = ss.insertSheet(SHEETS[key].name);
+    sh.getRange(1, 1, 1, SHEETS[key].headers.length).setValues([SHEETS[key].headers]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), SHEETS[key].headers.length).setNumberFormat('@');
+  }
   if (!sh) throw new Error('Missing "' + SHEETS[key].name + '" tab. Run setup() in the script editor.');
   if (!headersChecked_[key]) { headersChecked_[key] = true; ensureHeaders_(sh, SHEETS[key].headers); }
   return sh;
