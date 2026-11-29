@@ -408,3 +408,6 @@ html[data-theme="synthwave"] { background: #0d0221; }
 [data-theme="mixtape"] .shelf { --shelf: #c9b48a; }
 [data-theme="hifi"] .density-btn { color: #17191c; background: linear-gradient(180deg, #eceef0, #c7cacd); border-color: #7c8086; }
 [data-theme="hifi"] .density-btn.active { color: #17191c; background: #ffb000; border-color: #b37b00; }
+
+/* Full-screen cover stays plain black in every theme */
+html[data-theme] dialog.zoom-view { background: rgba(0,0,0,calc(.94 * var(--fade, 1))); border: 0; border-radius: 0; box-shadow: none; color: #fff; }

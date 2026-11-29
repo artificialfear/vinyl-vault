@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.11.0 — 2026-11-29
+- Tap the cover in a record's details (look for the small ⤢ badge) to see it full screen.
+- Pinch or double-tap to zoom in (up to 5×), and drag to look around while zoomed. On a computer, scroll or double-click to zoom.
+- Swipe down, tap the dark area, press ✕ or Esc to close. The record stays open underneath.
+
 ## 1.10.1 — 2026-11-29
 - Big is back to the same card size as before 1.10 (2 per row on a phone). The A–Z rail is slimmer and sits in the page margin instead of narrowing the cards.
 - Small shows exactly 3 per row on phones (about 120px covers on bigger screens).
