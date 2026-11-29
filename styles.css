@@ -537,3 +537,77 @@ label.btn input[type=file] { display: none; }
 .corner-preview-wrap { display: grid; gap: 4px; justify-items: center; }
 .corner-preview { width: 132px; height: 132px; border-radius: 6px; box-shadow: 0 0 0 2px var(--accent), 0 8px 20px rgba(0,0,0,.35); background: #111; }
 .corner-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 180px; }
+
+/* ---------------- Movies (1.12.0): posters are 2:3, cases have format badges ---------------- */
+.media-switch { display: flex; gap: 6px; justify-content: center; margin: 0 auto 14px; padding: 4px; width: max-content; max-width: 100%; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
+.media-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-weight: 700; cursor: pointer; }
+.media-btn small { font-size: .72rem; opacity: .75; font-weight: 600; }
+.media-btn.active { background: var(--accent); color: var(--on-accent, #fff); }
+
+[data-media="movie"] .cover { aspect-ratio: 2 / 3; }
+.cover.poster, .poster .cover { aspect-ratio: 2 / 3; }
+[data-media="movie"] .cover .placeholder { width: 60%; aspect-ratio: 2 / 3; border-radius: 8px; background: linear-gradient(180deg, #2a4d8f, #173061); box-shadow: inset 0 0 0 3px rgba(255,255,255,.12); }
+[data-media="movie"] .flip-sleeve { width: min(190px, 42vw); aspect-ratio: 2 / 3; margin-left: calc(min(190px, 42vw) / -2); bottom: 10%; border-radius: 6px; }
+[data-media="movie"] .flip-grab { width: calc(min(190px, 42vw) + 20px); }
+[data-media="movie"] .flow-item { aspect-ratio: 2 / 3; border-radius: 6px; }
+[data-media="movie"] .flow-stage { height: calc(var(--S, 160px) * 2.05); }
+[data-media="movie"] .tl-cover { width: 60px; aspect-ratio: 2 / 3; }
+[data-media="movie"] .reel-window { width: min(200px, 52vw); aspect-ratio: 2 / 3; }
+[data-media="movie"] .reel-cell { aspect-ratio: 2 / 3; }
+[data-media="movie"] .wax-cover, .wax-cover.poster { width: min(200px, 52vw); aspect-ratio: 2 / 3; }
+[data-media="movie"] .ov-item { flex-basis: 96px; }
+[data-media="movie"] .cover-edit-preview { width: 92px; }
+[data-media="movie"] .list-thumb { width: 34px; height: 51px; }
+[data-media="movie"] .list-row { grid-template-columns: 34px 1fr auto; }
+.result-movie .cover { width: 64px; }
+.result-movie .r-overview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tmdb-credit { margin: 12px 2px 0; }
+.review-cover.poster .cover { aspect-ratio: 2 / 3; }
+/* Details: show the whole case photo or poster, uncropped */
+.detail-movie .cover { aspect-ratio: auto; }
+.detail-movie .cover img { height: auto; object-fit: contain; }
+@media (max-width: 560px) { .detail-movie .cover { max-width: 220px; } }
+
+/* Format / edition badges on movie cards */
+.tag.fmt { font-weight: 800; letter-spacing: .02em; color: #fff; border: 0; }
+.tag.fmt-4k { background: #111; box-shadow: inset 0 0 0 1px #d4af37; color: #f5d76e; }
+.tag.fmt-bd { background: #1a5bd6; }
+.tag.fmt-3d { background: #0b7a75; }
+.tag.fmt-dvd { background: #444; }
+.tag.fmt-steel { background: linear-gradient(135deg, #8d949c, #e7ebef 45%, #7d848c 70%, #c9ced4); color: #1b1e22; }
+.tag.fmt-sealed { background: #2e7d32; }
+.cover.is-steel { box-shadow: inset 0 0 0 3px #c9ced4; }
+
+/* Rarity + sort figures (vinyl) */
+.tag.tag-value { background: var(--accent); color: var(--on-accent, #fff); border-color: transparent; font-weight: 800; }
+.tag.tag-rare { background: linear-gradient(135deg, #5ee7df, #b490ca); color: #14112b; border: 0; font-weight: 800; }
+.tile { position: relative; }
+.tile-fig { position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font: 800 .68rem/1.5 system-ui, sans-serif; }
+.tile-rare { position: absolute; right: 4px; bottom: 4px; font-size: .8rem; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+
+/* Movie form */
+.check-field { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.check-field input { width: 20px; height: 20px; }
+.edition-chips { margin-top: -4px; }
+.edition-chips .chip { font-size: .78rem; padding: 4px 10px; }
+
+/* Now showing: a little cinema */
+.np-cinema { position: relative; height: 250px; border-radius: 12px; overflow: hidden; background: radial-gradient(ellipse at 50% 20%, #3b0b12, #120306 70%); }
+.np-cinema .np-screen { position: absolute; left: 50%; top: 18px; width: 128px; height: 192px; margin-left: -64px; border-radius: 4px; background: #000; box-shadow: 0 0 40px rgba(255,240,200,.35); overflow: hidden; }
+.np-cinema .np-poster { position: absolute; inset: 0; background-size: cover; background-position: center; animation: np-flicker 4s infinite; }
+.np-cinema .np-curtain { position: absolute; top: 0; bottom: 0; width: 34%; background: repeating-linear-gradient(90deg, #7d0f1d 0 14px, #a3172a 14px 22px, #5e0a15 22px 30px); box-shadow: inset 0 -30px 40px rgba(0,0,0,.5); z-index: 2; }
+.np-cinema .np-curtain.l { left: 0; border-radius: 0 0 40% 0; animation: np-open-l 1.4s ease-out forwards; }
+.np-cinema .np-curtain.r { right: 0; border-radius: 0 0 0 40%; animation: np-open-r 1.4s ease-out forwards; }
+.np-cinema .np-beam { position: absolute; left: 50%; bottom: 0; width: 220px; height: 70px; margin-left: -110px; background: linear-gradient(0deg, rgba(255,245,210,.0), rgba(255,245,210,.12)); clip-path: polygon(48% 100%, 52% 100%, 100% 0, 0 0); pointer-events: none; }
+.np-cinema .np-seats { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; background: radial-gradient(circle at 10px 26px, #1a0508 12px, transparent 13px) 0 0 / 28px 34px repeat-x; z-index: 3; }
+.np-cinema .np-time { position: absolute; right: 10px; top: 8px; z-index: 4; font: 700 .8rem system-ui, sans-serif; color: #f5d76e; }
+@keyframes np-open-l { to { transform: translateX(-62%); } }
+@keyframes np-open-r { to { transform: translateX(62%); } }
+@keyframes np-flicker { 0%, 100% { filter: brightness(1); } 47% { filter: brightness(1); } 48% { filter: brightness(.86); } 50% { filter: brightness(1.04); } }
+@media (prefers-reduced-motion: reduce) { .np-cinema .np-curtain { animation: none; transform: translateX(-62%); } .np-cinema .np-curtain.r { transform: translateX(62%); } .np-cinema .np-poster { animation: none; } }
+
+/* Movie spines */
+.spine.spine-bd { background: linear-gradient(90deg, rgba(0,0,0,.3), rgba(255,255,255,.18) 20%, rgba(0,0,0,0) 45%, rgba(0,0,0,.25)), #1a5bd6; }
+.spine.spine-4k { background: linear-gradient(90deg, rgba(255,255,255,.05), rgba(255,255,255,.14) 20%, rgba(0,0,0,0) 45%), #141414; color: #f5d76e; box-shadow: inset 0 3px 0 #d4af37; }
+.spine.spine-dvd { background: linear-gradient(90deg, rgba(0,0,0,.3), rgba(255,255,255,.1) 20%, rgba(0,0,0,0) 45%), #2b2b2b; }
+.spine.spine-steel { background: linear-gradient(90deg, #6f767e, #eef1f4 30%, #9aa1a8 55%, #d9dde1 80%, #6f767e); color: #15181b; }

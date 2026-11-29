@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.12.0 — 2026-11-29
+- **Movies.** A Vinyl | Movies switch at the top of every tab keeps Blu-rays, 4K discs, DVDs and steelbooks on their own shelf. Each device remembers which one you were on.
+  - Posters instead of square covers, in every view (Grid sizes, Crate, Flow, Timeline, Spines).
+  - Badges for 4K, Blu-ray, DVD, 3D, Steelbook and Sealed. Spines look like the real cases: blue Blu-ray, black 4K, metallic steelbooks.
+  - Details: director, format, edition, studio, region, runtime, genres, disc and case condition, sealed, barcode, and a link to TMDB.
+  - Add movies by searching The Movie Database (TMDB), scanning the barcode (it fills in 4K / Blu-ray and Steelbook / store exclusives from the product name), or importing a list copied from blu-ray.com or a spreadsheet.
+  - Edition chips (Steelbook, Criterion, Best Buy Exclusive…) to tap instead of typing.
+  - Case photos straighten to a case shape (4:5) instead of a square.
+  - “▶ Watch it” logs a viewing and opens a little cinema with curtains. The Watch tab picks tonight’s movie (by genre too), and has a Year on Screen recap.
+  - Sorting is Title A–Z for movies. There’s no price lookup for movies, so values are whatever you type.
+- **Records: value and rarity.** Sorting by Value now shows the $ value on each record. A new **Rarest (Discogs)** sort orders records by how few Discogs members own them, with a 💎 Rare badge on records that few own or many want. Run More… → Update all values once to fetch rarity for existing records.
+
 ## 1.11.1 — 2026-11-29
 - Pop-up messages (like "Added: …  UNDO") now appear at the top of the screen instead of covering the bottom of your list.
 - Pop-ups with an Undo button disappear after 6 seconds instead of 10.

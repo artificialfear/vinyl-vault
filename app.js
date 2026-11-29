@@ -4,15 +4,27 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.11.1';
+  var APP_VERSION = '1.12.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
     'G+': 'G+ (Good Plus)', G: 'G (Good)', F: 'F (Fair)', P: 'P (Poor)', Sealed: 'Sealed', Generic: 'Generic sleeve', 'No Cover': 'No cover' };
   var SORTS = {
     artist: 'Artist A–Z', added: 'Recently added', played: 'Recently played',
-    spins: 'Most played', value: 'Value (high → low)', year: 'Year (old → new)'
+    spins: 'Most played', value: 'Value (high → low)', rare: 'Rarest (Discogs)', year: 'Year (old → new)'
   };
+  var VINYL_ONLY_SORTS = { rare: true };
+  function sortLabel(k) {
+    if (isMovies()) return ({ artist: 'Title A–Z', played: 'Recently watched', spins: 'Most watched' })[k] || SORTS[k];
+    return SORTS[k];
+  }
+
+  /** Few Discogs members own it, or far more want it than have it. Needs a value refresh to know. */
+  function isRare(r) {
+    var have = Number(r.have), want = Number(r.want) || 0;
+    if (!have || r.have === '' || mediaOf(r) === 'movie') return false;
+    return have < 250 || (want / have >= 3 && have < 1500);
+  }
 
   var store = {
     get: function (k, d) { try { var v = localStorage.getItem('vv.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -46,7 +58,9 @@
     mine: { q: '', sort: store.get('sortMine', 'artist'), shelf: '', view: validView(store.get('view.mine', 'grid')) },
     family: { q: '', sort: 'artist', member: '', view: validView(store.get('view.family', 'grid')) },
     add: { method: store.get('addMethod', 'search'), q: '', results: null, searching: false, quick: store.get('quickAdd', false) },
-    bulk: null
+    bulk: null,
+    tmdb: false,
+    media: store.get('media', 'vinyl') === 'movie' ? 'movie' : 'vinyl'   // 1.12.0: Vinyl | Movies switch (per device)
   };
 
   var app = document.getElementById('app');
@@ -165,8 +179,9 @@
       state.members = out.members || [];
       state.records = out.records || [];
       state.discogs = !!out.discogs;
+      state.tmdb = !!out.tmdb;
       state.loaded = true;
-      store.set('cache', { members: state.members, records: state.records, discogs: state.discogs });
+      store.set('cache', { members: state.members, records: state.records, discogs: state.discogs, tmdb: state.tmdb });
       if (state.me && !state.members.some(function (m) { return m.name === state.me; })) {
         state.me = '';
         store.del('me');
@@ -181,11 +196,11 @@
   function upsertLocal(rec) {
     var i = state.records.findIndex(function (r) { return r.id === rec.id; });
     if (i >= 0) state.records[i] = rec; else state.records.push(rec);
-    store.set('cache', { members: state.members, records: state.records, discogs: state.discogs });
+    store.set('cache', { members: state.members, records: state.records, discogs: state.discogs, tmdb: state.tmdb });
   }
   function removeLocal(id) {
     state.records = state.records.filter(function (r) { return r.id !== id; });
-    store.set('cache', { members: state.members, records: state.records, discogs: state.discogs });
+    store.set('cache', { members: state.members, records: state.records, discogs: state.discogs, tmdb: state.tmdb });
   }
 
   /* ---------------- Routing / top level ---------------- */
@@ -218,6 +233,9 @@
     clear(chip);
     append(chip, [dot(state.me), state.me]);
 
+    updateTabLabels();
+    document.documentElement.setAttribute('data-media', state.media);
+    app.appendChild(mediaSwitch());
     if (state.view === 'mine') app.appendChild(renderMine());
     else if (state.view === 'family') app.appendChild(renderFamily());
     else if (state.view === 'spin') app.appendChild(renderSpin());
@@ -327,11 +345,20 @@
 
   function sortRecords(list, sort) {
     var by = {
-      artist: function (a, b) { return sortKeyArtist(a.artist).localeCompare(sortKeyArtist(b.artist)) || String(a.year).localeCompare(String(b.year)) || a.title.localeCompare(b.title); },
+      artist: function (a, b) {
+        // Movies go A–Z by title ("The" ignored); records by artist.
+        if (mediaOf(a) === 'movie' && mediaOf(b) === 'movie') return sortKeyArtist(a.title).localeCompare(sortKeyArtist(b.title)) || String(a.year).localeCompare(String(b.year));
+        return sortKeyArtist(a.artist).localeCompare(sortKeyArtist(b.artist)) || String(a.year).localeCompare(String(b.year)) || a.title.localeCompare(b.title);
+      },
       added: function (a, b) { return String(b.addedAt).localeCompare(String(a.addedAt)); },
       played: function (a, b) { return String(b.lastPlayed || '').localeCompare(String(a.lastPlayed || '')); },
       spins: function (a, b) { return (Number(b.spins) || 0) - (Number(a.spins) || 0) || by.artist(a, b); },
-      value: function (a, b) { return (Number(b.estValue) || 0) - (Number(a.estValue) || 0); },
+      value: function (a, b) { return (Number(b.estValue) || 0) - (Number(a.estValue) || 0) || by.artist(a, b); },
+      // Fewest owners first (records never checked go last), then most wanted.
+      rare: function (a, b) {
+        var ha = Number(a.have) || Infinity, hb = Number(b.have) || Infinity;
+        return (ha - hb) || ((Number(b.want) || 0) - (Number(a.want) || 0)) || by.artist(a, b);
+      },
       year: function (a, b) { return (parseInt(a.year, 10) || 9999) - (parseInt(b.year, 10) || 9999) || by.artist(a, b); }
     };
     return list.slice().sort(by[sort] || by.artist);
@@ -340,7 +367,8 @@
   function sortSelect(current, onchange) {
     var sel = h('select', { 'aria-label': 'Sort', onchange: function () { onchange(sel.value); } });
     Object.keys(SORTS).forEach(function (k) {
-      var o = h('option', { value: k, text: 'Sort: ' + SORTS[k] });
+      if (isMovies() && VINYL_ONLY_SORTS[k]) return;
+      var o = h('option', { value: k, text: 'Sort: ' + sortLabel(k) });
       if (k === current) o.selected = true;
       sel.appendChild(o);
     });
@@ -355,7 +383,50 @@
 
   /* ---------------- My Crate ---------------- */
 
-  function myRecords() { return state.records.filter(function (r) { return r.owner === state.me; }); }
+  /* ---------------- Media: vinyl or movies (1.12.0) ---------------- */
+
+  function isMovies() { return state.media === 'movie'; }
+  function mediaOf(r) { return r && r.media === 'movie' ? 'movie' : 'vinyl'; }
+  /** Pick the vinyl or movie wording for the current switch position. */
+  function L(vinyl, movie) { return isMovies() ? movie : vinyl; }
+  /** All records of the current media (everyone's). */
+  function mediaRecords() { return state.records.filter(function (r) { return mediaOf(r) === state.media; }); }
+  function myRecords() { return mediaRecords().filter(function (r) { return r.owner === state.me; }); }
+
+  function setMedia(m) {
+    m = m === 'movie' ? 'movie' : 'vinyl';
+    if (m === state.media) return;
+    state.media = m;
+    store.set('media', m);
+    state.mine.shelf = ''; state.add.results = null; state.add.q = ''; state.viewPos = {};
+    if (m === 'movie' && VINYL_ONLY_SORTS[state.mine.sort]) state.mine.sort = 'artist';
+    if (m === 'movie' && VINYL_ONLY_SORTS[state.family.sort]) state.family.sort = 'artist';
+    if (state.add.method === 'import') state.importState = null;
+    document.documentElement.setAttribute('data-media', m);
+    updateTabLabels();
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function updateTabLabels() {
+    var labels = { mine: L('My Crate', 'My Shelf'), spin: L('Spin', 'Watch') };
+    Array.prototype.forEach.call(document.querySelectorAll('#tabs .tab'), function (b) {
+      var v = b.getAttribute('data-view');
+      if (labels[v]) b.textContent = labels[v];
+    });
+  }
+
+  function mediaSwitch() {
+    var counts = { vinyl: 0, movie: 0 };
+    state.records.forEach(function (r) { if (r.owner === state.me) counts[mediaOf(r)]++; });
+    return h('div', { class: 'media-switch', role: 'radiogroup', 'aria-label': 'Collection' },
+      [['vinyl', '💿', 'Vinyl'], ['movie', '🎬', 'Movies']].map(function (o) {
+        var on = state.media === o[0];
+        return h('button', { type: 'button', role: 'radio', class: 'media-btn' + (on ? ' active' : ''), 'aria-checked': on ? 'true' : 'false',
+          onclick: function () { setMedia(o[0]); } },
+          h('span', { 'aria-hidden': 'true', text: o[1] }), ' ' + o[2], counts[o[0]] ? h('small', { text: String(counts[o[0]]) }) : null);
+      }));
+  }
 
   var VIEWS = [
     { id: 'grid', label: 'Grid', icon: '▦' },
@@ -383,7 +454,7 @@
 
     if (!mine.length) {
       wrap.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), T('emptyBody'),
-        h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'button', text: '+ Add a record', onclick: function () { setView('add'); } }))));
+        h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'button', text: L('+ Add a record', '+ Add a movie'), onclick: function () { setView('add'); } }))));
       return wrap;
     }
 
@@ -398,10 +469,14 @@
     var chips = [];
     if (M.q) chips.push(filterChip('“' + M.q + '”', function () { M.q = ''; render(); }));
     if (M.shelf) chips.push(filterChip('Shelf: ' + M.shelf, function () { M.shelf = ''; render(); }));
-    if (chips.length) wrap.appendChild(h('div', { class: 'chips filter-chips' }, chips, h('span', { class: 'small muted', text: 'Sorted by ' + SORTS[M.sort].toLowerCase() })));
+    if (chips.length) wrap.appendChild(h('div', { class: 'chips filter-chips' }, chips, h('span', { class: 'small muted', text: 'Sorted by ' + sortLabel(M.sort).toLowerCase() })));
 
     var list = filteredMine();
-    if (!list.length) { wrap.appendChild(h('div', { class: 'empty', text: 'No records match those filters.' })); return wrap; }
+    if (M.sort === 'rare' && !mine.some(function (r) { return Number(r.have); })) {
+      wrap.appendChild(h('div', { class: 'notice' }, 'Rarity comes from Discogs (how many members own vs. want each pressing). Run ',
+        h('b', { text: 'More… → Update all values' }), ' once to fetch it for your whole crate.'));
+    }
+    if (!list.length) { wrap.appendChild(h('div', { class: 'empty', text: L('No records match those filters.', 'No movies match those filters.') })); return wrap; }
     wrap.appendChild(renderCollection(list, M.view || 'grid', { key: 'mine', showOwner: false, sort: M.sort }));
     return wrap;
   }
@@ -474,7 +549,7 @@
    *  Other sorts (recent, most played, value) have no useful groups, so the rail hides. */
   function jumpKey(r, sort) {
     if (sort === 'year') { var y = recYear(r); return y ? "'" + String(Math.floor(y / 10) * 10).slice(2) : '?'; }
-    var c = sortKeyArtist(r.artist).charAt(0).toUpperCase();
+    var c = sortKeyArtist(mediaOf(r) === 'movie' ? r.title : r.artist).charAt(0).toUpperCase();
     return /[A-Z]/.test(c) ? c : '#';
   }
 
@@ -525,11 +600,11 @@
           var k = jumpKey(r, sort);
           if (k !== last) { body.appendChild(h('div', { class: 'list-head', text: k === '#' ? '#' : (sort === 'year' && k !== '?' ? k + 's' : k) })); last = k; }
         }
-        body.appendChild(mark(listRow(r, opts.showOwner), r));
+        body.appendChild(mark(listRow(r, opts.showOwner, sort), r));
       });
     } else {
       body = h('div', { class: 'grid' + (density === 'small' ? ' grid-small' : '') });
-      list.forEach(function (r) { body.appendChild(mark(density === 'small' ? smallTile(r, opts.showOwner) : card(r, opts.showOwner), r)); });
+      list.forEach(function (r) { body.appendChild(mark(density === 'small' ? smallTile(r, opts.showOwner, sort) : card(r, opts.showOwner, sort), r)); });
     }
 
     var wrap = h('div', { class: 'grid-view density-' + density }, bar, body);
@@ -553,14 +628,18 @@
     return wrap;
   }
 
-  function smallTile(r, showOwner) {
+  function smallTile(r, showOwner, sort) {
     var b = h('button', { type: 'button', class: 'tile', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist, onclick: function () { openDetail(r.id); } }, coverEl(r.coverUrl));
+    var fig = sortFigure(r, sort);
+    if (fig && sort === 'value') { fig.className = 'tile-fig'; b.appendChild(fig); }
+    if (isRare(r)) b.appendChild(h('span', { class: 'tile-rare', 'aria-hidden': 'true', text: '💎' }));
     if (showOwner) b.appendChild(h('span', { class: 'wall-owner', style: 'background:' + cssColor(memberColor(r.owner)), text: initials(r.owner) }));
     return b;
   }
 
-  function listRow(r, showOwner) {
-    var bits = [r.year, r.mediaGrade, !showOwner ? r.shelf : ''].filter(Boolean).join(' · ');
+  function listRow(r, showOwner, sort) {
+    var fig = sort === 'value' && r.estValue !== '' && r.estValue !== undefined ? money(r.estValue) : (sort === 'rare' && Number(r.have) ? Number(r.have).toLocaleString() + ' own' : '');
+    var bits = [fig, isRare(r) ? '💎' : '', r.year, mediaOf(r) === 'movie' ? r.format : r.mediaGrade, !showOwner ? r.shelf : ''].filter(Boolean).join(' · ');
     return h('button', { type: 'button', class: 'list-row', onclick: function () { openDetail(r.id); } },
       h('span', { class: 'list-thumb' }, coverEl(r.coverUrl)),
       h('span', { class: 'list-text' }, h('span', { class: 'list-t', text: r.title }), h('span', { class: 'list-a', text: r.artist })),
@@ -574,7 +653,14 @@
     var hsh = 0, key = String(r.id || '') + r.title + r.artist;
     for (var i = 0; i < key.length; i++) hsh = (hsh * 31 + key.charCodeAt(i)) >>> 0;
     var hue = hsh % 360, w = 29 + (hsh >> 9) % 10, ht = 88 + (hsh >> 13) % 13;   // width px, height %
-    var sp = h('button', { type: 'button', class: 'spine', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist,
+    var cls = 'spine';
+    if (mediaOf(r) === 'movie') {
+      // Movie cases: same height, thin; coloured like the real thing.
+      var f = String(r.format || ''), e = String(r.variant || '');
+      cls += /steelbook/i.test(e) ? ' spine-steel' : /4k|uhd/i.test(f) ? ' spine-4k' : /dvd/i.test(f) && !/blu/i.test(f) ? ' spine-dvd' : ' spine-bd';
+      w = 24 + (hsh >> 9) % 4; ht = 96;
+    }
+    var sp = h('button', { type: 'button', class: cls, title: r.title + ' · ' + r.artist, 'aria-label': r.title + (r.artist ? ' by ' + r.artist : ''),
       style: '--hue:' + hue + ';--w:' + w + 'px;--h:' + ht + '%', onclick: function () { openDetail(r.id); } },
       h('span', { class: 'spine-text' }, h('span', { class: 'spine-t', text: r.title }), h('span', { class: 'spine-a', text: r.artist })));
     if (showOwner) sp.appendChild(h('span', { class: 'spine-owner', style: 'background:' + cssColor(memberColor(r.owner)), 'aria-hidden': 'true' }));
@@ -769,7 +855,7 @@
     var nav = navBar(list, function () { return idx; }, go);
     attachNav(grab, go, 'y', { swipeDownIsNext: true, onEnter: openFront });
     var wrap = h('div', { class: 'view view-crate' }, bin, info, nav,
-      h('p', { class: 'view-hint small muted', text: 'Swipe down on the records to flip to the next one. Tap to open. Swipe beside the crate to scroll.' }));
+      h('p', { class: 'view-hint small muted', text: L('Swipe down on the records to flip to the next one. Tap to open. Swipe beside the crate to scroll.', 'Swipe down on the cases to flip to the next one. Tap to open. Swipe beside them to scroll.') }));
     layout();
     return wrap;
   }
@@ -803,7 +889,7 @@
     }
     function layout() {
       var w = stage.clientWidth || 360;
-      S = Math.min(260, Math.max(150, w * 0.42));
+      S = Math.min(260, Math.max(150, w * 0.42)) * (isMovies() ? 0.72 : 1);   // posters are 2:3, so narrower
       stage.style.setProperty('--S', S + 'px');
       var c = Math.round(pos), lo = c - 7, hi = c + 7;
       Object.keys(nodes).forEach(function (k) { var i = +k; if (i < lo || i > hi) { nodes[k].remove(); delete nodes[k]; } });
@@ -951,14 +1037,40 @@
     return c;
   }
 
-  function card(r, showOwner) {
+  /** Short coloured badges for a movie's disc format and edition: 4K, BD, DVD, 3D, Steelbook, Sealed. */
+  function formatBadges(r) {
+    var out = [], f = String(r.format || ''), e = String(r.variant || '');
+    if (/4k|uhd/i.test(f)) out.push(h('span', { class: 'tag fmt fmt-4k', text: '4K' }));
+    if (/3d/i.test(f)) out.push(h('span', { class: 'tag fmt fmt-3d', text: '3D' }));
+    else if (/blu/i.test(f) && !/4k|uhd/i.test(f)) out.push(h('span', { class: 'tag fmt fmt-bd', text: 'Blu-ray' }));
+    if (/dvd/i.test(f) && !out.length) out.push(h('span', { class: 'tag fmt fmt-dvd', text: 'DVD' }));
+    if (/steelbook/i.test(e)) out.push(h('span', { class: 'tag fmt fmt-steel', text: 'Steelbook' }));
+    if (r.sealed === 'yes') out.push(h('span', { class: 'tag fmt fmt-sealed', text: 'Sealed' }));
+    return out;
+  }
+
+  /** The figure a card leads with when sorted by value or rarity. */
+  function sortFigure(r, sort) {
+    if (sort === 'value' && r.estValue !== '' && r.estValue !== null && r.estValue !== undefined) return h('span', { class: 'tag tag-value', text: money(r.estValue) });
+    if (sort === 'rare' && Number(r.have)) return h('span', { class: 'tag tag-value', text: Number(r.have).toLocaleString() + ' own · ' + (Number(r.want) || 0).toLocaleString() + ' want' });
+    return null;
+  }
+  function rareBadge(r) { return isRare(r) ? h('span', { class: 'tag tag-rare', title: 'Few Discogs members own this pressing', text: '💎 Rare' }) : null; }
+
+  function card(r, showOwner, sort) {
     var tags = [];
+    var fig = sortFigure(r, sort);
+    if (fig) tags.push(fig);
+    if (isRare(r)) tags.push(rareBadge(r));
     if (showOwner) tags.push(h('span', { class: 'tag owner', style: 'background:' + cssColor(memberColor(r.owner)), text: r.owner }));
+    var movie = mediaOf(r) === 'movie';
+    if (movie) formatBadges(r).forEach(function (b) { tags.push(b); });
     if (r.year) tags.push(h('span', { class: 'tag', text: r.year }));
-    if (r.mediaGrade) tags.push(h('span', { class: 'tag', text: r.mediaGrade }));
+    if (r.mediaGrade && !movie) tags.push(h('span', { class: 'tag', text: r.mediaGrade }));
     if (!showOwner && r.shelf) tags.push(h('span', { class: 'tag shelf', text: r.shelf }));
-    if (!showOwner && Number(r.spins)) tags.push(h('span', { class: 'tag', text: r.spins + ' spin' + (Number(r.spins) === 1 ? '' : 's') }));
+    if (!showOwner && Number(r.spins)) tags.push(h('span', { class: 'tag', text: r.spins + (movie ? ' watch' : ' spin') + (Number(r.spins) === 1 ? '' : (movie ? 'es' : 's')) }));
     var cover = coverEl(r.coverUrl);
+    if (movie && /steelbook/i.test(r.variant || '')) cover.classList.add('is-steel');
     // Price sticker: only shown by themes that style it (VHS Rental, Crate Digger).
     if (r.pricePaid !== '' && r.pricePaid !== null && r.pricePaid !== undefined) cover.appendChild(h('span', { class: 'price-sticker', 'aria-hidden': 'true', text: moneyShort(r.pricePaid) }));
     return h('button', { type: 'button', class: 'card', onclick: function () { openDetail(r.id); } },
@@ -981,9 +1093,9 @@
       chips.appendChild(h('button', {
         type: 'button', class: 'chip text-only' + (state.family.member ? '' : ' active'),
         onclick: function () { state.family.member = ''; drawChips(); drawGrid(); }
-      }, 'Everyone ', h('small', { text: String(state.records.length) })));
+      }, 'Everyone ', h('small', { text: String(mediaRecords().length) })));
       state.members.forEach(function (m) {
-        var n = state.records.filter(function (r) { return r.owner === m.name; }).length;
+        var n = mediaRecords().filter(function (r) { return r.owner === m.name; }).length;
         chips.appendChild(h('button', {
           type: 'button', class: 'chip' + (state.family.member === m.name ? ' active' : ''),
           onclick: function () { state.family.member = m.name; drawChips(); drawGrid(); }
@@ -993,20 +1105,21 @@
 
     function drawGrid() {
       clear(grid);
-      var list = state.records.filter(function (r) {
+      var all = mediaRecords();
+      var list = all.filter(function (r) {
         return (!state.family.member || r.owner === state.family.member) && matches(r, state.family.q);
       });
-      if (!state.records.length) { grid.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('familyEmptyTitle') }), 'Once anyone adds a record, it shows up here.')); return; }
+      if (!all.length) { grid.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('familyEmptyTitle') }), L('Once anyone adds a record, it shows up here.', 'Once anyone adds a movie, it shows up here.'))); return; }
       if (!list.length) {
         grid.appendChild(h('div', { class: 'empty' }, h('b', { text: 'Nobody has that one' }),
-          state.family.q ? 'No one in the family owns a record matching “' + state.family.q + '”.' : 'This crate is empty.'));
+          state.family.q ? 'No one in the family owns ' + L('a record', 'a movie') + ' matching “' + state.family.q + '”.' : L('This crate is empty.', 'This shelf is empty.')));
         return;
       }
       grid.appendChild(renderCollection(sortRecords(list, state.family.sort), state.family.view || 'grid', { key: 'family:' + (state.family.member || 'all'), showOwner: !state.family.member, sort: state.family.sort }));
     }
 
     wrap.appendChild(h('div', { class: 'toolbar' },
-      searchBox(state.family.q, 'Who has it? Search every crate', function (v) { state.family.q = v; drawGrid(); }),
+      searchBox(state.family.q, L('Who has it? Search every crate', 'Who has it? Search every shelf'), function (v) { state.family.q = v; drawGrid(); }),
       sortSelect(state.family.sort, function (v) { state.family.sort = v; drawGrid(); })));
     wrap.appendChild(h('div', { class: 'toolbar compact' }, viewSwitcher('family')));
     wrap.appendChild(chips);
@@ -1022,7 +1135,7 @@
     var S = state.spinTab || (state.spinTab = { section: 'pick' });
     var wrap = h('div', { class: 'spin-wrap' });
     wrap.appendChild(h('div', { class: 'seg spin-seg', role: 'tablist' },
-      [['pick', 'What should I spin?'], ['wax', 'Year in Wax'], ['overlap', 'Family overlap']].map(function (p) {
+      [['pick', L('What should I spin?', 'What should we watch?')], ['wax', L('Year in Wax', 'Year on Screen')], ['overlap', 'Family overlap']].map(function (p) {
         return h('button', { type: 'button', role: 'tab', class: 'seg-btn' + (S.section === p[0] ? ' active' : ''), 'aria-selected': S.section === p[0] ? 'true' : 'false', text: p[1],
           onclick: function () { if (S.section !== p[0]) { S.section = p[0]; render(); } } });
       })));
@@ -1053,27 +1166,28 @@
   }
 
   function lastPlayedText(r) {
-    var d = daysSince(r.lastPlayed);
-    if (d === null) return 'Never played. Time to change that.';
-    if (d < 1) return 'Played today';
-    if (d < 2) return 'Last played yesterday';
-    if (d < 30) return 'Last played ' + Math.floor(d) + ' days ago';
-    if (d < 365) return 'Last played ' + Math.floor(d / 30) + ' month' + (Math.floor(d / 30) === 1 ? '' : 's') + ' ago';
-    return 'Last played over a year ago';
+    var d = daysSince(r.lastPlayed), w = mediaOf(r) === 'movie' ? 'watched' : 'played';
+    if (d === null) return 'Never ' + w + '. Time to change that.';
+    if (d < 1) return (w === 'watched' ? 'Watched' : 'Played') + ' today';
+    if (d < 2) return 'Last ' + w + ' yesterday';
+    if (d < 30) return 'Last ' + w + ' ' + Math.floor(d) + ' days ago';
+    if (d < 365) return 'Last ' + w + ' ' + Math.floor(d / 30) + ' month' + (Math.floor(d / 30) === 1 ? '' : 's') + ' ago';
+    return 'Last ' + w + ' over a year ago';
   }
 
   function renderPicker() {
     var P = state.picker || (state.picker = { shelf: '', result: null });
     var mine = myRecords();
     var wrap = h('div', { class: 'picker' });
-    if (!mine.length) { wrap.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), 'Add some records first, then let the vault pick one for you.')); return wrap; }
+    if (!mine.length) { wrap.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), L('Add some records first, then let the vault pick one for you.', 'Add some movies first, then let the vault pick tonight’s movie.'))); return wrap; }
     var shelves = uniqueShelves(mine);
-    var pool = function () { return mine.filter(function (r) { return !P.shelf || r.shelf === P.shelf; }); };
+    var pool = function () { return mine.filter(function (r) { return (!P.shelf || r.shelf === P.shelf) && (!P.genre || String(r.genres || '').split(/\s*,\s*/).indexOf(P.genre) >= 0); }); };
     var reelWin = h('div', { class: 'reel-window', 'aria-hidden': 'true' });
     var reel = h('div', { class: 'reel' });
     reelWin.appendChild(reel);
     var result = h('div', { class: 'pick-result', 'aria-live': 'polite' });
-    var btn = h('button', { class: 'btn primary pick-btn', type: 'button', text: P.result ? '↻ Pick again' : '🎲 Pick a record' });
+    var btn = h('button', { class: 'btn primary pick-btn', type: 'button', text: P.result ? '↻ Pick again' : L('🎲 Pick a record', '🎲 Pick a movie') });
+    if (P.media !== state.media) { P.result = null; P.shelf = ''; P.media = state.media; }
 
     function showResult(r) {
       clear(result);
@@ -1081,7 +1195,7 @@
       result.appendChild(h('div', { class: 'pick-card' },
         h('div', { class: 'pick-title', text: r.title }),
         h('div', { class: 'pick-artist', text: r.artist }),
-        h('div', { class: 'small muted', text: [r.year, r.shelf ? 'Shelf: ' + r.shelf : '', lastPlayedText(r)].filter(Boolean).join(' · ') }),
+        h('div', { class: 'small muted', text: [r.year, mediaOf(r) === 'movie' ? r.runtime : '', mediaOf(r) === 'movie' ? r.format : '', r.shelf ? 'Shelf: ' + r.shelf : '', lastPlayedText(r)].filter(Boolean).join(' · ') }),
         h('div', { class: 'actions', style: 'justify-content:center' },
           h('button', { class: 'btn primary', type: 'button', text: T('spin'), onclick: function () { playRecord(r); } }),
           h('button', { class: 'btn', type: 'button', text: 'Open', onclick: function () { openDetail(r.id); } }))));
@@ -1095,7 +1209,7 @@
 
     function spinReel() {
       var list = pool();
-      if (!list.length) { toast('No records on that shelf.', true); return; }
+      if (!list.length) { toast(L('No records on that shelf.', 'No movies on that shelf.'), true); return; }
       var pick = weightedPick(list, P.result && P.result.id);
       btn.disabled = true;
       clear(result);
@@ -1119,12 +1233,23 @@
     }
     btn.addEventListener('click', spinReel);
 
-    wrap.appendChild(h('p', { class: 'muted small', style: 'text-align:center;margin:6px 0 12px', text: 'The vault picks for you, leaning toward records you haven’t played in a while.' }));
+    wrap.appendChild(h('p', { class: 'muted small', style: 'text-align:center;margin:6px 0 12px', text: L('The vault picks for you, leaning toward records you haven’t played in a while.', 'Movie night: the vault picks for you, leaning toward movies you haven’t watched in a while.') }));
     if (shelves.length) {
       var sel = h('select', { 'aria-label': 'Pick from shelf', class: 'pick-shelf' }, h('option', { value: '', text: 'From: all shelves' }),
         shelves.map(function (s) { var o = h('option', { value: s, text: 'From: ' + s }); if (s === P.shelf) o.selected = true; return o; }));
       sel.addEventListener('change', function () { P.shelf = sel.value; });
       wrap.appendChild(h('div', { style: 'display:flex;justify-content:center;margin-bottom:12px' }, sel));
+    }
+    if (isMovies()) {
+      var gs = {};
+      mine.forEach(function (r) { String(r.genres || '').split(/\s*,\s*/).forEach(function (g) { if (g) gs[g] = true; }); });
+      var genres = Object.keys(gs).sort();
+      if (genres.length) {
+        var gsel = h('select', { 'aria-label': 'Pick from genre', class: 'pick-shelf' }, h('option', { value: '', text: 'Any genre' }),
+          genres.map(function (g) { var o = h('option', { value: g, text: g }); if (g === P.genre) o.selected = true; return o; }));
+        gsel.addEventListener('change', function () { P.genre = gsel.value; });
+        wrap.appendChild(h('div', { style: 'display:flex;justify-content:center;margin-bottom:12px' }, gsel));
+      }
     }
     wrap.appendChild(h('div', { class: 'reel-frame' }, reelWin));
     wrap.appendChild(h('div', { style: 'text-align:center;margin:16px 0' }, btn));
@@ -1155,18 +1280,20 @@
     (state.plays || []).forEach(function (p) { var y = new Date(p.playedAt).getFullYear(); if (y) years[y] = true; });
     var sel = h('select', { 'aria-label': 'Year' }, Object.keys(years).sort().reverse().map(function (y) { var o = h('option', { value: y, text: y }); if (+y === W.year) o.selected = true; return o; }));
     sel.addEventListener('change', function () { W.year = +sel.value; });
-    var go = h('button', { class: 'btn primary', type: 'button', text: '▶ Play my Year in Wax' });
+    var goText = L('▶ Play my Year in Wax', '▶ Play my Year on Screen');
+    var go = h('button', { class: 'btn primary', type: 'button', text: goText });
     go.addEventListener('click', function () {
-      go.disabled = true; go.textContent = 'Loading your spins…';
+      go.disabled = true; go.textContent = L('Loading your spins…', 'Loading your watches…');
       api('myPlays', { owner: state.me }).then(function (out) { state.plays = out.plays || []; })
         .catch(function () { state.plays = state.plays || []; toast('Couldn’t load your listening log. Showing collection stats only.', true); })
-        .then(function () { go.disabled = false; go.textContent = '▶ Play my Year in Wax'; openWax(W.year); });
+        .then(function () { go.disabled = false; go.textContent = goText; openWax(W.year); });
     });
     return h('div', { class: 'wax-intro' },
       h('div', { class: 'wax-disc', 'aria-hidden': 'true' }, h('div', { class: 'np-disc' }, h('div', { class: 'np-label' }))),
-      h('h2', { text: 'Year in Wax' }),
-      h('p', { class: 'muted', text: 'Your year in records: most-played, top artist and decade, what you added, and what the crate is worth. Tap through it like a story.' }),
-      mine.length ? h('div', { class: 'row', style: 'justify-content:center' }, sel, go) : h('p', { class: 'muted', text: 'Add some records to unlock your recap.' }));
+      h('h2', { text: L('Year in Wax', 'Year on Screen') }),
+      h('p', { class: 'muted', text: L('Your year in records: most-played, top artist and decade, what you added, and what the crate is worth. Tap through it like a story.',
+        'Your year in movies: most-watched, favorite director, genre and decade, what you added, steelbook count and what the shelf is worth. Tap through it like a story.') }),
+      mine.length ? h('div', { class: 'row', style: 'justify-content:center' }, sel, go) : h('p', { class: 'muted', text: L('Add some records to unlock your recap.', 'Add some movies to unlock your recap.') }));
   }
 
   function topBy(list, keyFn) {
@@ -1190,11 +1317,45 @@
     var priciest = mine.filter(function (r) { return r.estValue !== '' && Number(r.estValue) > 0; }).sort(function (a, b) { return b.estValue - a.estValue; })[0];
     var oldest = mine.filter(recYear).sort(function (a, b) { return recYear(a) - recYear(b); })[0];
     var neverPlayed = mine.filter(function (r) { return !Number(r.spins); });
+    var topGenre = topBy([].concat.apply([], mine.map(function (r) { return String(r.genres || '').split(/\s*,\s*/).filter(Boolean); })), function (g) { return g; });
+    var steel = mine.filter(function (r) { return /steelbook/i.test(r.variant || ''); }).length;
+    var uhd = mine.filter(function (r) { return /4k|uhd/i.test(r.format || ''); }).length;
     return { year: year, mine: mine, plays: plays, added: added, months: months, most: mostId && { rec: byId[mostId.key], n: mostId.n },
-      topArtist: topArtist, topDecade: topDecade, topLabel: topLabel, value: value, priciest: priciest, oldest: oldest, neverPlayed: neverPlayed };
+      topArtist: topArtist, topDecade: topDecade, topLabel: topLabel, value: value, priciest: priciest, oldest: oldest, neverPlayed: neverPlayed,
+      topGenre: topGenre, steel: steel, uhd: uhd };
+  }
+
+  function screenSlides(W) {
+    var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var slides = [];
+    function slide(kicker, big, sub, extra, cls) { slides.push(h('div', { class: 'wax-slide ' + (cls || '') }, h('div', { class: 'wax-kicker', text: kicker }), big, sub ? h('div', { class: 'wax-sub', text: sub }) : null, extra || null)); }
+    function bigText(t) { return h('div', { class: 'wax-big', text: t }); }
+    function coverBig(r) { return h('div', { class: 'wax-cover poster' }, coverEl(r.coverUrl)); }
+    slide(state.me + '’s', bigText(W.year + ' on Screen'), 'Your year in movies. Tap to continue.', null, 'wax-title');
+    slide('The shelf', bigText(String(W.mine.length)), W.mine.length === 1 ? 'movie in your collection' : 'movies in your collection',
+      W.added.length ? h('div', { class: 'wax-sub', text: W.added.length + ' of them came home in ' + W.year + '.' }) : null);
+    if (W.plays.length) {
+      var max = Math.max.apply(null, W.months.concat([1])), busiest = W.months.indexOf(max);
+      slide('Movie nights', bigText(String(W.plays.length)), 'watches logged in ' + W.year + '. Busiest month: ' + MONTHS[busiest] + '.',
+        h('div', { class: 'wax-months' }, W.months.map(function (n, i) {
+          return h('div', { class: 'wax-month' + (i === busiest ? ' top' : '') }, h('span', { class: 'wax-month-bar', style: 'height:' + Math.max(4, Math.round(n / max * 100)) + '%' }), h('span', { class: 'wax-month-l', text: MONTHS[i].charAt(0) }));
+        })));
+    }
+    if (W.most && W.most.rec) slide('Your most watched', coverBig(W.most.rec), W.most.rec.title, h('div', { class: 'wax-sub', text: W.most.n + ' watch' + (W.most.n === 1 ? '' : 'es') + ' this year' }));
+    if (W.topArtist && W.topArtist.n > 1) slide('Favorite director', bigText(W.topArtist.key), W.topArtist.n + ' of their movies on your shelf');
+    if (W.topGenre && W.topGenre.n > 1) slide('Your genre', bigText(W.topGenre.key), W.topGenre.n + ' movies');
+    if (W.topDecade) slide('Your decade', bigText(W.topDecade.key), W.topDecade.n + ' of your movies are from the ' + W.topDecade.key + '.');
+    if (W.steel || W.uhd) slide('Premium shelf', bigText((W.steel ? W.steel + ' steelbook' + (W.steel === 1 ? '' : 's') : '') + (W.steel && W.uhd ? ' · ' : '') + (W.uhd ? W.uhd + ' in 4K' : '')), 'The good stuff.');
+    if (W.oldest) slide('The classic', coverBig(W.oldest), 'Your oldest movie: ' + W.oldest.title + ' (' + recYear(W.oldest) + ')');
+    if (W.value > 0) slide('The shelf is worth', bigText(moneyShort(W.value)), W.priciest ? 'Crown jewel: ' + W.priciest.title + ' at ' + money(W.priciest.estValue) : 'Estimated, based on your values');
+    if (W.neverPlayed.length) slide('Still in the shrink wrap?', bigText(String(W.neverPlayed.length)), W.neverPlayed.length === 1 ? 'movie you’ve never logged a watch on' : 'movies you’ve never logged a watch on',
+      h('button', { class: 'btn primary', type: 'button', text: 'Pick one for movie night', onclick: function () { closeModal(); state.spinTab.section = 'pick'; render(); } }));
+    slide('That’s a wrap', bigText('Roll credits.'), 'See you next year, ' + state.me + '.', null, 'wax-title');
+    return slides;
   }
 
   function waxSlides(W) {
+    if (isMovies()) return screenSlides(W);
     var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var slides = [];
     function slide(kicker, big, sub, extra, cls) { slides.push(h('div', { class: 'wax-slide ' + (cls || '') }, h('div', { class: 'wax-kicker', text: kicker }), big, sub ? h('div', { class: 'wax-sub', text: sub }) : null, extra || null)); }
@@ -1247,19 +1408,19 @@
 
   /* Family overlap */
 
-  function albumKey(r) { return norm(r.artist) + '|' + norm(r.title); }
+  function albumKey(r) { return mediaOf(r) === 'movie' ? (r.tmdbId || norm(r.title) + '|' + (r.year || '')) : norm(r.artist) + '|' + norm(r.title); }
 
   function renderOverlap() {
     var O = state.overlap || (state.overlap = { other: '' });
     var others = state.members.filter(function (m) { return m.name !== state.me; });
     var wrap = h('div', { class: 'overlap' });
-    if (!others.length) { wrap.appendChild(h('div', { class: 'empty', text: 'Nobody else is in the vault yet. Send an invite from More… in My Crate.' })); return wrap; }
+    if (!others.length) { wrap.appendChild(h('div', { class: 'empty', text: 'Nobody else is in the vault yet. Send an invite from More… in ' + L('My Crate', 'My Shelf') + '.' })); return wrap; }
     if (!O.other || !others.some(function (m) { return m.name === O.other; })) O.other = others[0].name;
-    wrap.appendChild(h('p', { class: 'muted small', style: 'margin:6px 0 10px', text: 'Compare your crate with someone else’s. Albums match even if you own different pressings.' }));
+    wrap.appendChild(h('p', { class: 'muted small', style: 'margin:6px 0 10px', text: L('Compare your crate with someone else’s. Albums match even if you own different pressings.', 'Compare your movie shelf with someone else’s. Movies match even if you own different editions.') }));
     wrap.appendChild(h('div', { class: 'chips' }, others.map(function (m) {
       return h('button', { type: 'button', class: 'chip' + (O.other === m.name ? ' active' : ''), onclick: function () { O.other = m.name; render(); } }, dot(m.name), m.name);
     })));
-    var mine = myRecords(), theirs = state.records.filter(function (r) { return r.owner === O.other; });
+    var mine = myRecords(), theirs = mediaRecords().filter(function (r) { return r.owner === O.other; });
     var mineKeys = {}, theirKeys = {};
     mine.forEach(function (r) { mineKeys[albumKey(r)] = r; });
     theirs.forEach(function (r) { theirKeys[albumKey(r)] = r; });
@@ -1276,13 +1437,13 @@
       var row = h('div', { class: 'ov-strip' });
       if (!recs.length) row.appendChild(h('div', { class: 'small muted', text: 'Nothing here.' }));
       sortRecords(recs, 'artist').forEach(function (r) {
-        var b = h('button', { type: 'button', class: 'ov-item', title: r.title + ' · ' + r.artist }, coverEl(r.coverUrl), h('span', { class: 'ov-t', text: r.title }), h('span', { class: 'ov-a', text: r.artist }));
+        var b = h('button', { type: 'button', class: 'ov-item' + (mediaOf(r) === 'movie' ? ' poster' : ''), title: r.title + ' · ' + r.artist }, coverEl(r.coverUrl), h('span', { class: 'ov-t', text: r.title }), h('span', { class: 'ov-a', text: r.artist }));
         b.addEventListener('click', function () { openDetail(r.id); });
         row.appendChild(b);
       });
       return h('section', { class: 'ov-section' }, h('h3', null, title, h('small', { class: 'muted', text: '  ' + recs.length })), sub ? h('p', { class: 'small muted', text: sub }) : null, row);
     }
-    wrap.appendChild(strip('You both have', both, 'Twins! Trade notes on pressings.'));
+    wrap.appendChild(strip('You both have', both, L('Twins! Trade notes on pressings.', 'Twins! Compare editions.')));
     wrap.appendChild(strip('Only ' + O.other + ' has', onlyThem, 'Borrow ideas, or gift ideas for you.'));
     wrap.appendChild(strip('Only you have', onlyMe, 'Gift ideas for ' + O.other + ', or ones to lend.'));
     return wrap;
@@ -1297,11 +1458,21 @@
     { id: 'import', label: 'Import' }
   ];
 
-  function quickDefaults() { return store.get('quickDefaults', { shelf: '', mediaGrade: '', sleeveGrade: '' }); }
+  var MOVIE_ADD_METHODS = [
+    { id: 'search', label: 'Search' },
+    { id: 'scan', label: 'Scan' },
+    { id: 'import', label: 'Import' }
+  ];
+  function quickKey() { return isMovies() ? 'quickDefaultsMovie' : 'quickDefaults'; }
+  function quickDefaults() { return store.get(quickKey(), { shelf: '', mediaGrade: '', sleeveGrade: '', format: '' }); }
+  /** Can this media look things up online? Vinyl needs Discogs; movies need TMDB for search (scanning works without it). */
+  function lookupsOn() { return isMovies() ? true : state.discogs; }
 
   function renderAdd() {
     var A = state.add;
-    if (!state.discogs && A.method !== 'import') A.method = 'import';
+    var methods = isMovies() ? MOVIE_ADD_METHODS : ADD_METHODS;
+    if (!methods.some(function (m) { return m.id === A.method; })) A.method = 'search';
+    if (!lookupsOn() && A.method !== 'import') A.method = 'import';
     var wrap = h('div', { class: 'add-wrap' });
     wrap.appendChild(h('div', { class: 'add-head' },
       h('h2', null, T('addTitle'), theme().rec ? h('span', { class: 'rec-badge', 'aria-hidden': 'true', text: '● REC' }) : null),
@@ -1316,12 +1487,12 @@
 
     if (A.quick) wrap.appendChild(renderQuickDefaults());
 
-    if (state.discogs) {
+    if (lookupsOn()) {
       var seg = h('div', { class: 'seg', role: 'tablist' });
-      ADD_METHODS.forEach(function (m) {
+      methods.forEach(function (m) {
         seg.appendChild(h('button', {
           type: 'button', role: 'tab', class: 'seg-btn' + (A.method === m.id ? ' active' : ''), 'aria-selected': A.method === m.id ? 'true' : 'false',
-          text: m.label, onclick: function () { if (A.method !== m.id) { A.method = m.id; store.set('addMethod', m.id); A.results = null; A.message = ''; render(); } }
+          text: m.label, onclick: function () { if (A.method !== m.id) { A.method = m.id; store.set('addMethod', m.id); A.results = null; A.message = ''; A.upc = null; render(); } }
         }));
       });
       wrap.appendChild(seg);
@@ -1329,14 +1500,21 @@
       wrap.appendChild(h('div', { class: 'notice', text: 'Discogs lookups aren’t turned on, so search and scanning are off. You can still import a list or enter records by hand.' }));
     }
 
-    if (A.method === 'search') wrap.appendChild(searchForm('q', 'Artist, album, or both', 'Search Discogs and pick your exact pressing.'));
+    if (isMovies() && !state.tmdb && A.method === 'search') {
+      wrap.appendChild(h('div', { class: 'notice', text: 'Movie search isn’t turned on yet (it needs a free TMDB key in the backend). You can still scan a barcode, import from blu-ray.com, or enter movies by hand.' }));
+    } else if (isMovies() && A.method === 'search') wrap.appendChild(searchForm('q', 'Movie or TV show title', 'Search The Movie Database, then add your format and edition.'));
+    else if (A.method === 'search') wrap.appendChild(searchForm('q', 'Artist, album, or both', 'Search Discogs and pick your exact pressing.'));
     else if (A.method === 'catno') wrap.appendChild(searchForm('catno', 'e.g. SHVL 804', 'Use the catalog number printed on the spine or the center label. It’s the best way to find older records with no barcode.'));
     else if (A.method === 'scan') wrap.appendChild(renderScanPanel());
     else wrap.appendChild(renderImport());
 
     if (A.method !== 'import') {
       wrap.appendChild(h('div', { style: 'margin-top:10px' },
-        h('button', { class: 'btn ghost small', type: 'button', text: 'Can’t find it? Enter manually', onclick: function () { openForm(null, A.quick ? quickDefaults() : {}); } })));
+        h('button', { class: 'btn ghost small', type: 'button', text: 'Can’t find it? Enter manually', onclick: function () {
+          var base = A.quick ? quickDefaults() : {};
+          if (isMovies()) { base = Object.assign({ media: 'movie' }, base); if (A.upc) Object.assign(base, upcFields(A.upc)); }
+          openForm(null, base);
+        } })));
       wrap.appendChild(renderResults());
     }
 
@@ -1346,12 +1524,12 @@
 
   function renderQuickDefaults() {
     var d = quickDefaults();
-    function save() { store.set('quickDefaults', d); }
+    function save() { store.set(quickKey(), d); }
     var shelf = h('input', { list: 'quickShelfList', placeholder: 'Default shelf (optional)', 'aria-label': 'Default shelf', value: d.shelf || '' });
     shelf.addEventListener('input', function () { d.shelf = shelf.value.trim(); save(); });
     function gradeSel(key, label) {
       var sel = h('select', { 'aria-label': label });
-      GRADES.forEach(function (g) {
+      (isMovies() ? MOVIE_GRADES : GRADES).forEach(function (g) {
         var o = h('option', { value: g, text: g ? label + ': ' + g : label + ': —' });
         if ((d[key] || '') === g) o.selected = true;
         sel.appendChild(o);
@@ -1361,7 +1539,14 @@
     }
     return h('div', { class: 'quick-bar' },
       h('div', { class: 'small muted', text: 'Quick-add is on: tapping a result adds it right away with these defaults. A unique barcode match is added automatically.' }),
-      h('div', { class: 'quick-fields' }, shelf, gradeSel('mediaGrade', 'Media'), gradeSel('sleeveGrade', 'Sleeve')),
+      h('div', { class: 'quick-fields' }, shelf,
+        isMovies() ? (function () {
+          var fs = h('select', { 'aria-label': 'Default format' });
+          [''].concat(MOVIE_FORMATS).forEach(function (x) { var o = h('option', { value: x, text: 'Format: ' + (x || '—') }); if ((d.format || '') === x) o.selected = true; fs.appendChild(o); });
+          fs.addEventListener('change', function () { d.format = fs.value; save(); });
+          return fs;
+        })() : null,
+        gradeSel('mediaGrade', isMovies() ? 'Disc' : 'Media'), gradeSel('sleeveGrade', isMovies() ? 'Case' : 'Sleeve')),
       h('datalist', { id: 'quickShelfList' }, uniqueShelves(myRecords()).map(function (s) { return h('option', { value: s }); })));
   }
 
@@ -1379,7 +1564,8 @@
   function renderScanPanel() {
     var digits = h('input', { inputmode: 'numeric', placeholder: 'Or type the barcode #', 'aria-label': 'Barcode number' });
     return h('div', null,
-      h('p', { class: 'muted small', style: 'margin:4px 0 10px', text: 'Point your camera at the barcode on the back cover. Most records from the early ’80s on have one; older ones usually don’t, so use Catalog # for those.' }),
+      h('p', { class: 'muted small', style: 'margin:4px 0 10px', text: L('Point your camera at the barcode on the back cover. Most records from the early ’80s on have one; older ones usually don’t, so use Catalog # for those.',
+        'Point your camera at the barcode on the back of the case. It looks up the product (about 100 scans a day on the free service), picks up the format and edition, and matches the movie.') }),
       h('button', { class: 'btn primary block scan-btn', type: 'button', onclick: openScanner }, h('span', { 'aria-hidden': 'true', text: '▥ ' }), 'Open camera'),
       h('form', { class: 'row', style: 'margin-top:10px', onsubmit: function (e) { e.preventDefault(); runSearch('barcode', digits.value); } },
         h('div', { class: 'grow' }, digits), h('button', { class: 'btn', type: 'submit', text: 'Look up' })));
@@ -1388,8 +1574,11 @@
   function runSearch(mode, q) {
     var A = state.add;
     if (!q || A.searching) return;
-    A.q = q; A.lastMode = mode; A.searching = true; A.message = ''; A.results = null;
+    // A barcode that found no movie is kept for a follow-up title search, so the disc's UPC/format/edition aren't lost.
+    var keep = isMovies() && mode !== 'barcode' && A.upc ? A.upc : null;
+    A.q = q; A.lastMode = mode; A.searching = true; A.message = ''; A.results = null; A.upc = keep;
     render();
+    if (isMovies()) return runMovieSearch(mode, q);
     api('discogsSearch', { q: q, mode: mode }).then(function (out) {
       A.results = out.results;
       if (!out.results.length) {
@@ -1404,10 +1593,83 @@
     });
   }
 
+  /* Movies: TMDB search, or barcode → product → TMDB matches. */
+  function runMovieSearch(mode, q) {
+    var A = state.add;
+    var call = mode === 'barcode' ? api('upcLookup', { upc: q }) : api('tmdbSearch', { q: q });
+    call.then(function (out) {
+      A.results = out.results || [];
+      if (mode === 'barcode') {
+        A.upc = out.found ? out : { barcode: out.barcode || String(q).replace(/\D/g, '') };
+        if (!out.found) A.message = 'Barcode ' + A.upc.barcode + ' isn’t in the product database. Search by title instead (the barcode will be kept), or enter it manually.';
+        else if (!A.results.length) A.message = state.tmdb ? 'Found “' + out.product + '” but no movie match. Try Search, or enter it manually.' : '';
+      } else if (!A.results.length) A.message = 'No movies or shows found. Try fewer words, or enter it manually.';
+    }).catch(function (err) { A.message = err.message; }).then(function () {
+      A.searching = false;
+      render();
+      if (A.quick && mode === 'barcode' && A.results && A.results.length === 1) quickAdd(A.results[0]);
+    });
+  }
+
+  /** Fields a barcode lookup tells us about the physical disc. */
+  function upcFields(u) {
+    var o = { media: 'movie', barcode: u.barcode || '' };
+    if (u.format) o.format = u.format;
+    if (u.edition) o.variant = u.edition;
+    if (u.studio) o.label = u.studio;
+    if (u.title && !u.results) o.title = u.title;
+    if (u.found && u.title) o.title = u.title;
+    return o;
+  }
+
+  function movieToRecord(m, upc) {
+    var rec = { media: 'movie', title: m.title, year: m.year, artist: m.artist, label: m.label, coverUrl: m.coverUrl,
+      tmdbId: m.tmdbId, runtime: m.runtime, genres: m.genres, notes: '' };
+    if (upc) {
+      rec.barcode = upc.barcode || '';
+      if (upc.format) rec.format = upc.format;
+      if (upc.edition) rec.variant = upc.edition;
+      if (upc.studio) rec.label = upc.studio;      // the disc's distributor beats TMDB's production company
+    }
+    return rec;
+  }
+
+  function pickMovie(r) {
+    var upc = state.add.upc;
+    showModal(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Pulling movie details…'));
+    api('tmdbDetails', { tmdbId: r.tmdbId }).then(function (out) {
+      openForm(null, movieToRecord(out.movie, upc));
+    }).catch(function (err) { closeModal(); toast(err.message, true); });
+  }
+
+  function renderMovieResults(box) {
+    var A = state.add;
+    if (A.upc && A.upc.found) {
+      box.appendChild(h('div', { class: 'notice small' }, h('b', { text: 'Barcode: ' }), A.upc.product,
+        A.upc.format || A.upc.edition ? h('div', { class: 'small muted', text: [A.upc.format, A.upc.edition].filter(Boolean).join(' · ') + ' will be filled in.' }) : null,
+        !A.results.length ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn small primary', type: 'button', text: 'Add as “' + (A.upc.title || A.upc.product) + '”',
+          onclick: function () { openForm(null, Object.assign(A.quick ? quickDefaults() : {}, upcFields(A.upc))); } })) : null));
+    }
+    (A.results || []).forEach(function (r) {
+      var owned = ownersOf({ media: 'movie', tmdbId: r.tmdbId });
+      var cov = coverEl(r.poster); cov.classList.add('poster');
+      box.appendChild(h('button', { type: 'button', class: 'result result-movie', onclick: function () { if (A.quick) quickAdd(r); else pickMovie(r); } },
+        cov,
+        h('div', null,
+          h('div', { class: 'r-title', text: r.title + (r.kind === 'tv' ? ' (TV)' : '') }),
+          h('div', { class: 'r-sub', text: r.year || '' }),
+          r.overview ? h('div', { class: 'r-sub r-overview', text: r.overview }) : null,
+          owned.length ? h('div', { class: 'r-sub', style: 'color:var(--accent);font-weight:600', text: 'Owned by ' + owned.join(', ') }) : null),
+        A.quick ? h('span', { class: 'r-add', 'aria-hidden': 'true', text: '+' }) : null));
+    });
+    if (A.results && A.results.length) box.appendChild(h('p', { class: 'tmdb-credit small muted', text: 'Movie details and posters from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.' }));
+  }
+
   function renderResults() {
     var A = state.add;
     var box = h('div', { class: 'results' });
-    if (A.searching) { box.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Searching Discogs…')); return box; }
+    if (A.searching) { box.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), isMovies() ? (A.lastMode === 'barcode' ? 'Looking up the barcode…' : 'Searching TMDB…') : 'Searching Discogs…')); return box; }
+    if (isMovies()) { if (A.message) box.appendChild(h('div', { class: 'empty', text: A.message })); renderMovieResults(box); return box; }
     if (A.message) box.appendChild(h('div', { class: 'empty', text: A.message }));
     if (!A.results || !A.results.length) return box;
     if (A.results.length > 1 && A.lastMode === 'barcode') {
@@ -1434,7 +1696,8 @@
       year: rel.year, label: rel.label, catno: rel.catno, country: rel.country, format: rel.format, discogsId: rel.discogsId,
       coverUrl: rel.coverUrl || (fallback && fallback.cover) || '', tracklist: rel.tracklist,
       estValue: rel.lowestPrice === '' ? '' : rel.lowestPrice,
-      valueUpdated: rel.lowestPrice === '' ? '' : new Date().toISOString()
+      valueUpdated: rel.lowestPrice === '' ? '' : new Date().toISOString(),
+      have: rel.have === undefined ? '' : rel.have, want: rel.want === undefined ? '' : rel.want
     };
   }
 
@@ -1449,20 +1712,23 @@
   function quickAdd(r, force) {
     var A = state.add;
     if (A.busy) return;
-    if (!force && ownersOf({ discogsId: r.discogsId }).indexOf('you') >= 0) {
-      toast('Already in your crate: ' + (r.album || r.title), false, { label: 'Add anyway', fn: function () { quickAdd(r, true); } });
+    var movie = isMovies();
+    if (!force && ownersOf(movie ? { media: 'movie', tmdbId: r.tmdbId } : { discogsId: r.discogsId }).indexOf('you') >= 0) {
+      toast((movie ? 'Already on your shelf: ' : 'Already in your crate: ') + (r.album || r.title), false, { label: 'Add anyway', fn: function () { quickAdd(r, true); } });
       return;
     }
     A.busy = true;
     toast('Adding ' + (r.album || r.title) + '…');
-    api('discogsRelease', { discogsId: r.discogsId }).then(function (out) {
-      var rec = releaseToRecord(out.release, r);
+    var upc = A.upc;
+    (movie ? api('tmdbDetails', { tmdbId: r.tmdbId }) : api('discogsRelease', { discogsId: r.discogsId })).then(function (out) {
+      var rec = movie ? movieToRecord(out.movie, upc) : releaseToRecord(out.release, r);
       var d = quickDefaults();
       rec.shelf = d.shelf || ''; rec.mediaGrade = d.mediaGrade || ''; rec.sleeveGrade = d.sleeveGrade || '';
+      if (movie && !rec.format && d.format) rec.format = d.format;
       return api('add', { owner: state.me, record: rec });
     }).then(function (out) {
       upsertLocal(out.record);
-      A.results = null; A.message = ''; A.q = '';
+      A.results = null; A.message = ''; A.q = ''; A.upc = null;
       A.autoScan = A.method === 'scan';
       render();
       toast('Added: ' + out.record.title, false, { label: 'Undo', fn: function () {
@@ -1515,7 +1781,7 @@
       h('div', { class: 'scan-view' }, video, h('div', { class: 'scan-guide', 'aria-hidden': 'true' }, h('div', { class: 'scan-line' })), focusRing),
       status,
       controls,
-      h('p', { class: 'muted small', text: 'Hold the record 6–10 inches away with the barcode inside the box. If it stays blurry, back up a little, use Zoom, tap the picture to refocus, or try Switch lens.' })));
+      h('p', { class: 'muted small', text: L('Hold the record', 'Hold the case') + ' 6–10 inches away with the barcode inside the box. If it stays blurry, back up a little, use Zoom, tap the picture to refocus, or try Switch lens.' })));
 
     var track = null, caps = {}, backCams = [], camIdx = -1;
     var zoomVal = store.get('scanZoom', 2);
@@ -1682,6 +1948,7 @@
     var A = state.add;
     var I = A.imp || (A.imp = { tab: state.discogs ? 'discogs' : 'csv' });
     var wrap = h('div');
+    if (isMovies()) { wrap.appendChild(renderCsvImport(I)); return wrap; }
     if (state.discogs) {
       wrap.appendChild(h('div', { class: 'chips', style: 'margin:4px 0 12px' },
         h('button', { type: 'button', class: 'chip text-only' + (I.tab === 'discogs' ? ' active' : ''), text: 'From a Discogs collection', onclick: function () { I.tab = 'discogs'; render(); } }),
@@ -1805,22 +2072,112 @@
     return { records: records, headerless: headerless };
   }
 
+  /* ---- Movie lists: a blu-ray.com collection copied from the "Simple" layout, a spreadsheet, or one title per line ---- */
+
+  var MOVIE_CSV_FIELDS = {
+    title: /^(title|movie|movie title|name|film)$/, year: /^(year|release year|released|movie year)$/,
+    format: /^(format|type|media|media type|disc|disc type)$/, variant: /^(edition|version|release|packaging|retailer|edition ?type)$/,
+    barcode: /^(upc|ean|barcode|upc\/ean)$/, pricePaid: /^(price|price ?paid|paid|cost|purchase ?price)$/,
+    label: /^(studio|distributor|label|publisher)$/, country: /^(region|country)$/, shelf: /^(shelf|location)$/,
+    notes: /^(notes|comments?|comment)$/, artist: /^(director|directors)$/
+  };
+
+  /** "The Batman 4K (Blu-ray)" / "Alien (1979) Steelbook" → title, year, format, edition. */
+  function parseMovieText(t) {
+    var s = String(t || '').trim(), low = s.toLowerCase(), fmts = [], eds = [];
+    if (/\b4k\b|ultra hd|uhd/.test(low)) fmts.push('4K UHD');
+    if (/3d/.test(low)) fmts.push('3D Blu-ray');
+    else if (/blu-?ray/.test(low) && !fmts.length) fmts.push('Blu-ray');
+    if (/\bdvd\b/.test(low)) fmts.push('DVD');
+    [['steelbook', 'Steelbook'], ['slipcover|slip cover', 'Slipcover'], ['criterion', 'Criterion'], ['collector', 'Collector’s Edition'],
+      ['limited', 'Limited Edition'], ['best buy', 'Best Buy Exclusive'], ['target', 'Target Exclusive'], ['walmart', 'Walmart Exclusive']]
+      .forEach(function (e) { if (new RegExp(e[0]).test(low)) eds.push(e[1]); });
+    var ym = s.match(/\((19\d\d|20\d\d)\)/) || s.match(/\s(19[2-9]\d|20[0-4]\d)\s*$/);
+    var title = s.replace(/\((19|20)\d\d\)/g, ' ').replace(/\([^)]*(blu-?ray|dvd|4k|uhd|steelbook|edition|exclusive)[^)]*\)/ig, ' ')
+      .replace(/\b(4k|ultra hd|uhd|blu-?ray|3d|dvd|steelbook|slipcover)\b/ig, ' ').replace(/\s{2,}/g, ' ').replace(/[\s\-–+,:|]+$/, '').trim();
+    if (ym && ym[0].charAt(0) !== '(') title = title.replace(new RegExp('\\s*' + ym[1] + '$'), '').trim();
+    return { title: title, year: ym ? ym[1] : '', format: fmts.join(' + '), variant: eds.join(', ') };
+  }
+
+  function rowsToMovies(rows) {
+    if (!rows.length) return [];
+    var head = rows[0].map(function (x) { return x.toLowerCase().replace(/[_\s]+/g, ' ').trim(); });
+    var map = {};
+    head.forEach(function (hname, i) { Object.keys(MOVIE_CSV_FIELDS).forEach(function (f) { if (map[f] === undefined && MOVIE_CSV_FIELDS[f].test(hname)) map[f] = i; }); });
+    var headed = map.title !== undefined;
+    var body = headed ? rows.slice(1) : rows;
+    return body.map(function (r) {
+      var rec = { media: 'movie' };
+      if (headed) Object.keys(map).forEach(function (f) { rec[f] = r[map[f]] || ''; });
+      else {
+        rec.title = r[0];
+        // Other cells: pick out a year, a price, a barcode and a format wherever they are.
+        r.slice(1).forEach(function (c) {
+          if (!rec.year && /^(19|20)\d\d$/.test(c)) rec.year = c;
+          else if (!rec.pricePaid && /^\$\s?\d/.test(c)) rec.pricePaid = c;
+          else if (!rec.barcode && /^\d{12,13}$/.test(c.replace(/\s/g, ''))) rec.barcode = c;
+          else if (!rec.format && /blu-?ray|4k|uhd|dvd/i.test(c)) rec.format = c;
+        });
+      }
+      var p = parseMovieText(rec.title);
+      rec.title = p.title || rec.title;
+      if (!rec.year) rec.year = p.year;
+      var fmt = rec.format ? parseMovieText(rec.format).format || rec.format : '';
+      rec.format = fmt || p.format;
+      rec.variant = [rec.variant, p.variant].filter(Boolean).join(', ');
+      rec.pricePaid = String(rec.pricePaid || '').replace(/[^0-9.]/g, '');
+      rec.barcode = String(rec.barcode || '').replace(/\D/g, '');
+      var yy = String(rec.year || '').match(/(19|20)\d\d/);
+      rec.year = yy ? yy[0] : '';
+      return rec;
+    }).filter(function (rec) { return rec.title && !/^(title|movie)$/i.test(rec.title); });
+  }
+
+  function renderMovieListImport(I, C) {
+    var wrap = h('div');
+    var area = h('textarea', { rows: '8', placeholder: 'One movie per line, or paste a table:\nThe Batman 4K (Blu-ray)\nAlien (1979) Steelbook\nDune: Part Two, Blu-ray, 2024', 'aria-label': 'Paste your movie list' });
+    var file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', 'aria-label': 'Choose a CSV file' });
+    function load(text) {
+      var recs = rowsToMovies(parseDelimited(text));
+      if (!recs.length) { toast('Couldn’t find any movie titles in that list.', true); return; }
+      C.rows = recs.map(function (rec) { return { rec: rec, include: true, match: null }; });
+      C.media = 'movie';
+      render();
+    }
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) { toast('That file is too big (2 MB max).', true); return; }
+      f.text().then(load);
+    });
+    wrap.appendChild(h('div', { class: 'notice small' },
+      h('b', { text: 'From blu-ray.com: ' }), 'open your collection, switch the movie list layout to “Simple” (in your blu-ray.com collection settings), select the whole list, copy it, and paste it here. A spreadsheet or one title per line works too.'));
+    wrap.appendChild(h('p', { class: 'muted small', style: 'margin:8px 0 10px', text: 'Formats (4K, Blu-ray, DVD), editions (Steelbook, Criterion…), years, barcodes and prices are picked out automatically. Then match with TMDB to get posters.' }));
+    wrap.appendChild(area);
+    wrap.appendChild(h('div', { class: 'row', style: 'margin-top:10px' },
+      h('button', { class: 'btn primary', type: 'button', text: 'Use pasted list', onclick: function () { if (area.value.trim()) load(area.value); } }),
+      h('label', { class: 'btn' }, 'Choose file…', file)));
+    return wrap;
+  }
+
   function renderCsvImport(I) {
     var C = I.csv || (I.csv = { rows: null });
     var wrap = h('div');
-    if (C.rows) {
+    var movie = isMovies();
+    if (C.rows && (C.media || 'vinyl') === state.media) {
       return renderReview(C.rows, {
-        key: 'csv', intro: C.rows.length + ' records from your list.' + (C.headerless ? ' No header row found, so columns were read as artist, title.' : ''),
-        canMatch: state.discogs, onBack: function () { I.csv = null; render(); }
+        key: 'csv-' + state.media, intro: C.rows.length + (movie ? ' movies from your list.' : ' records from your list.') + (C.headerless && !movie ? ' No header row found, so columns were read as artist, title.' : ''),
+        canMatch: movie ? state.tmdb : state.discogs, onBack: function () { I.csv = null; render(); }
       });
     }
+    if (movie) return renderMovieListImport(I, C);
     var area = h('textarea', { rows: '8', placeholder: 'Artist, Title\nPink Floyd, Animals\nFleetwood Mac, Rumours\n\nOr paste straight from a spreadsheet.', 'aria-label': 'Paste your list' });
     var file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', 'aria-label': 'Choose a CSV file' });
     function load(text) {
       var res = rowsToRecords(parseDelimited(text));
       if (!res.records.length) { toast('Couldn’t find any artist/title rows in that list.', true); return; }
       C.rows = res.records.map(function (rec) { return { rec: rec, include: true, match: rec.discogsId ? 'id' : null }; });
-      C.headerless = res.headerless;
+      C.headerless = res.headerless; C.media = 'vinyl';
       render();
     }
     file.addEventListener('change', function () {
@@ -1843,12 +2200,13 @@
     var key = opts.key;
     var R = state.add.review && state.add.review.key === key ? state.add.review : (state.add.review = { key: key, rows: rows, shelf: '', matching: false, matched: 0, importing: false });
     rows = R.rows;
-    var mine = {};
-    myRecords().forEach(function (r) { if (r.discogsId) mine[r.discogsId] = true; mine[norm(r.artist) + '|' + norm(r.title)] = true; });
+    var mine = {}, movie = isMovies();
+    function dkey(r) { return movie ? norm(r.title) + '|' + (r.year || '') : norm(r.artist) + '|' + norm(r.title); }
+    myRecords().forEach(function (r) { if (r.discogsId) mine[r.discogsId] = true; mine[dkey(r)] = true; if (movie) mine[norm(r.title) + '|'] = true; });
     rows.forEach(function (row) {
       if (row.dupChecked) return;
       row.dupChecked = true;
-      row.dup = !!((row.rec.discogsId && mine[row.rec.discogsId]) || mine[norm(row.rec.artist) + '|' + norm(row.rec.title)]);
+      row.dup = !!((row.rec.discogsId && mine[row.rec.discogsId]) || mine[dkey(row.rec)]);
       if (row.dup) row.include = false;
     });
     var included = rows.filter(function (r) { return r.include; }).length;
@@ -1858,21 +2216,22 @@
 
     wrap.appendChild(h('div', { class: 'review-head' },
       h('div', null, h('b', { text: opts.intro }),
-        dups ? h('div', { class: 'small muted', text: dups + ' look like records already in your crate and are unchecked.' }) : null),
+        dups ? h('div', { class: 'small muted', text: dups + (movie ? ' look like movies already on your shelf and are unchecked.' : ' look like records already in your crate and are unchecked.') }) : null),
       h('button', { class: 'btn ghost small', type: 'button', text: '← Start over', onclick: function () { state.add.review = null; opts.onBack(); } })));
 
     if (R.matching) {
-      wrap.appendChild(progressBar(R.matched, rows.length, 'Matching with Discogs: ' + R.matched + ' of ' + rows.length + '…'));
+      wrap.appendChild(progressBar(R.matched, rows.length, 'Matching with ' + (movie ? 'TMDB' : 'Discogs') + ': ' + R.matched + ' of ' + rows.length + '…'));
       wrap.appendChild(h('button', { class: 'btn ghost small', type: 'button', text: 'Stop matching', onclick: function () { R.stop = true; } }));
     } else if (needMatch) {
       wrap.appendChild(h('div', { class: 'notice' },
-        'Match these to Discogs to get covers, exact pressings and values. It takes about a second per record (~' + Math.max(1, Math.ceil(rows.filter(function (r) { return !r.match; }).length / 50)) + ' min). ',
-        h('button', { class: 'btn primary small', type: 'button', text: 'Match with Discogs', onclick: function () { matchRows(R); } })));
+        movie ? 'Match these with TMDB to get posters, directors and runtimes (a few per second). '
+          : 'Match these to Discogs to get covers, exact pressings and values. It takes about a second per record (~' + Math.max(1, Math.ceil(rows.filter(function (r) { return !r.match; }).length / 50)) + ' min). ',
+        h('button', { class: 'btn primary small', type: 'button', text: movie ? 'Match with TMDB' : 'Match with Discogs', onclick: function () { matchRows(R); } })));
     }
 
-    var shelf = h('input', { list: 'importShelfList', placeholder: 'Shelf (optional)', value: R.shelf, 'aria-label': 'Shelf for imported records' });
+    var shelf = h('input', { list: 'importShelfList', placeholder: 'Shelf (optional)', value: R.shelf, 'aria-label': movie ? 'Shelf for imported movies' : 'Shelf for imported records' });
     shelf.addEventListener('input', function () { R.shelf = shelf.value.trim(); });
-    var importBtn = h('button', { class: 'btn primary', type: 'button', text: R.importing ? 'Importing…' : 'Import ' + included + ' record' + (included === 1 ? '' : 's'), disabled: !included || R.importing || R.matching });
+    var importBtn = h('button', { class: 'btn primary', type: 'button', text: R.importing ? 'Importing…' : 'Import ' + included + (movie ? ' movie' : ' record') + (included === 1 ? '' : 's'), disabled: !included || R.importing || R.matching });
     importBtn.addEventListener('click', function () { importRows(R); });
     wrap.appendChild(h('div', { class: 'row review-actions' },
       h('div', { class: 'grow' }, shelf),
@@ -1888,11 +2247,12 @@
       cb.checked = row.include;
       cb.addEventListener('change', function () { row.include = cb.checked; render(); });
       var cand = row.candidates && row.candidates[row.pick];
-      var cover = (cand && cand.thumb) || rec.coverUrl || '';
-      var detail = cand ? [cand.year, cand.label, cand.catno, cand.country].filter(Boolean).join(' · ') : [rec.year, rec.label, rec.catno].filter(Boolean).join(' · ');
+      var cover = (cand && (cand.thumb || cand.poster)) || rec.coverUrl || '';
+      var detail = movie ? [cand ? cand.year : rec.year, rec.format, rec.variant, rec.pricePaid ? '$' + rec.pricePaid : ''].filter(Boolean).join(' · ')
+        : cand ? [cand.year, cand.label, cand.catno, cand.country].filter(Boolean).join(' · ') : [rec.year, rec.label, rec.catno].filter(Boolean).join(' · ');
       var matchEl = null;
       if (row.candidates && row.candidates.length) {
-        matchEl = h('select', { class: 'match-select', 'aria-label': 'Discogs match for ' + rec.title });
+        matchEl = h('select', { class: 'match-select', 'aria-label': (movie ? 'TMDB' : 'Discogs') + ' match for ' + rec.title });
         row.candidates.forEach(function (c, i) {
           var o = h('option', { value: String(i), text: c.title + (c.year ? ' (' + c.year + ')' : '') + (c.catno ? ' · ' + c.catno : '') + (c.country ? ' · ' + c.country : '') });
           if (i === row.pick) o.selected = true;
@@ -1903,17 +2263,17 @@
         matchEl.appendChild(none);
         matchEl.addEventListener('change', function () { row.pick = parseInt(matchEl.value, 10); render(); });
       } else if (row.match === 'none') {
-        matchEl = h('div', { class: 'small muted', text: 'No Discogs match, will be added as typed' });
+        matchEl = h('div', { class: 'small muted', text: 'No ' + (movie ? 'TMDB' : 'Discogs') + ' match, will be added as typed' });
       } else if (row.match === 'id') {
         matchEl = h('div', { class: 'small muted', text: 'Discogs release #' + rec.discogsId });
       }
       list.appendChild(h('div', { class: 'review-row' + (row.include ? '' : ' off') },
         h('label', { class: 'review-check' }, cb),
-        h('div', { class: 'review-cover' }, coverEl(cover)),
+        h('div', { class: 'review-cover' + (movie ? ' poster' : '') }, coverEl(cover)),
         h('div', { class: 'review-main' },
           h('div', { class: 'r-title', text: rec.title }),
-          h('div', { class: 'r-sub', text: rec.artist + (detail ? ' · ' + detail : '') }),
-          row.dup ? h('div', { class: 'small', style: 'color:var(--accent);font-weight:600', text: 'Already in your crate' }) : null,
+          h('div', { class: 'r-sub', text: movie ? detail : rec.artist + (detail ? ' · ' + detail : '') }),
+          row.dup ? h('div', { class: 'small', style: 'color:var(--accent);font-weight:600', text: movie ? 'Already on your shelf' : 'Already in your crate' }) : null,
           matchEl)));
     });
     wrap.appendChild(list);
@@ -1924,7 +2284,28 @@
     R.matching = true; R.stop = false; R.matched = R.rows.filter(function (r) { return r.match; }).length;
     render();
     var todo = R.rows.filter(function (r) { return !r.match; });
-    var i = 0;
+    var i = 0, movie = isMovies();
+    function movieStep() {
+      if (R.stop || i >= todo.length) return Promise.resolve();
+      var row = todo[i++];
+      return api('tmdbSearch', { q: row.rec.title + (row.rec.year ? ' ' + row.rec.year : '') }).then(function (out) {
+        var res = out.results || [];
+        if (res.length) {
+          row.candidates = res.slice(0, 8); row.match = 'search';
+          // Same title (and year, if the list had one) first; otherwise TMDB's top hit.
+          var best = row.candidates.findIndex(function (c) { return norm(c.title) === norm(row.rec.title) && (!row.rec.year || c.year === row.rec.year); });
+          row.pick = best >= 0 ? best : 0;
+        } else row.match = 'none';
+      }).catch(function (err) {
+        if (/passcode|TMDB_TOKEN|rejected/i.test(err.message)) throw err;
+        row.match = 'none';
+      }).then(function () {
+        R.matched++;
+        if (state.view === 'add') render();
+        return sleep(150).then(movieStep);
+      });
+    }
+    if (movie) { movieStep().catch(function (err) { toast(err.message, true); }).then(function () { R.matching = false; render(); }); return; }
     function step() {
       if (R.stop || i >= todo.length) return Promise.resolve();
       var row = todo[i++];
@@ -1951,6 +2332,17 @@
 
   function reviewRowToRecord(row, shelf) {
     var rec = row.rec;
+    if (rec.media === 'movie') {
+      var mo = { media: 'movie', title: rec.title, year: rec.year || '', format: rec.format || '', variant: rec.variant || '', barcode: rec.barcode || '',
+        label: rec.label || '', country: rec.country || '', artist: rec.artist || '', pricePaid: rec.pricePaid || '', notes: rec.notes || '',
+        shelf: rec.shelf || shelf || '', sealed: /sealed/i.test(rec.variant || '') ? 'yes' : '' };
+      var mc = row.candidates && row.pick >= 0 ? row.candidates[row.pick] : null;
+      if (mc) {
+        mo.title = mc.title || mo.title; mo.year = mc.year || mo.year; mo.tmdbId = mc.tmdbId;
+        mo.coverUrl = String(mc.poster || '').replace('/w342/', '/w780/');
+      }
+      return mo;
+    }
     var out = {
       artist: rec.artist, title: rec.title, year: rec.year || '', label: rec.label || '', catno: rec.catno || '',
       format: rec.format || '', country: rec.country || '', discogsId: rec.discogsId || '', coverUrl: rec.coverUrl || '',
@@ -1985,7 +2377,13 @@
       state.add.review = null;
       if (state.add.imp) { state.add.imp.csv = null; state.add.imp.discogs = null; }
       setView('mine');
-      toast('Imported ' + added.length + ' record' + (added.length === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped)' : ''));
+      var movieImport = added.length && added[0].media === 'movie';
+      toast('Imported ' + added.length + (movieImport ? ' movie' : ' record') + (added.length === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped)' : ''));
+      if (movieImport) {
+        var tm = added.filter(function (r) { return r.tmdbId; }).map(function (r) { return r.id; });
+        if (tm.length && state.tmdb) startBulkUpdate(tm, 'Getting directors, runtimes and genres', fillMovieDetails, 250);
+        return;
+      }
       var linked = added.filter(function (r) { return r.discogsId; }).map(function (r) { return r.id; });
       if (linked.length && state.discogs) startBulkUpdate(linked, 'Getting covers, tracklists and values');
     }).catch(function (err) {
@@ -2008,14 +2406,27 @@
     });
   }
 
-  function startBulkUpdate(ids, label) {
+  /** Movies: fill director, runtime, genres (and a missing poster/studio) from TMDB for records that have a tmdbId. */
+  function fillMovieDetails(id) {
+    var r = findRec(id);
+    if (!r || !r.tmdbId) return Promise.reject(new Error('Not linked to TMDB.'));
+    return api('tmdbDetails', { tmdbId: r.tmdbId }).then(function (out) {
+      var m = out.movie, patch = {};
+      ['artist', 'runtime', 'genres', 'label', 'year', 'coverUrl'].forEach(function (k) { if (!r[k] && m[k]) patch[k] = m[k]; });
+      if (!Object.keys(patch).length) return { record: r };
+      return api('update', { owner: state.me, id: id, record: patch });
+    });
+  }
+
+  function startBulkUpdate(ids, label, worker, pause) {
     if (state.bulk && state.bulk.running) { toast('An update is already running.'); return; }
-    var B = state.bulk = { ids: ids, i: 0, ok: 0, failed: 0, running: true, stop: false, label: label };
+    var B = state.bulk = { ids: ids, i: 0, ok: 0, failed: 0, running: true, stop: false, label: label, pause: pause || 1000 };
+    worker = worker || function (id) { return discogsCall('refreshValue', { owner: state.me, id: id }); };
     drawBulkBar();
     function step() {
       if (B.stop || B.i >= B.ids.length) return Promise.resolve();
       var id = B.ids[B.i];
-      return discogsCall('refreshValue', { owner: state.me, id: id }).then(function (out) {
+      return worker(id).then(function (out) {
         upsertLocal(out.record); B.ok++;
       }).catch(function (err) {
         if (/passcode/i.test(err.message)) { B.stop = true; return; }
@@ -2024,7 +2435,7 @@
         B.i++;
         drawBulkBar();
         if (B.i % 10 === 0 && state.view !== 'add' && !modal.open) render();
-        return sleep(1000).then(step);
+        return sleep(B.pause).then(step);
       });
     }
     step().then(function () {
@@ -2043,7 +2454,7 @@
     var B = state.bulk;
     if (!B) { bar.hidden = true; return; }
     bar.hidden = false;
-    var label = B.running ? B.label + ': ' + B.i + ' of ' + B.ids.length + ' (about ' + Math.max(1, Math.ceil((B.ids.length - B.i) * 1.8 / 60)) + ' min left)' : 'Finished: ' + B.ok + ' updated';
+    var label = B.running ? B.label + ': ' + B.i + ' of ' + B.ids.length + ' (about ' + Math.max(1, Math.ceil((B.ids.length - B.i) * (B.pause + 800) / 60000)) + ' min left)' : 'Finished: ' + B.ok + ' updated';
     bar.appendChild(h('div', { class: 'bulk-inner' },
       progressBar(B.i, B.ids.length, label),
       B.running ? h('button', { class: 'btn ghost small', type: 'button', text: 'Stop', onclick: function () { B.stop = true; } }) : null));
@@ -2058,14 +2469,19 @@
         h('b', { text: title }), h('span', { class: 'small muted', text: sub }));
     }
     var items = [];
-    if (state.discogs) {
+    if (state.discogs && !isMovies()) {
       items.push(item('Fill in missing details', missing.length + ' record' + (missing.length === 1 ? ' is' : 's are') + ' missing a cover, tracklist or value. About ' + Math.max(1, Math.ceil(missing.length * 1.8 / 60)) + ' min.',
         function () { startBulkUpdate(missing.map(function (r) { return r.id; }), 'Filling in details'); }, !missing.length));
-      items.push(item('Update all values', 'Refresh the Discogs price for all ' + linked.length + ' linked records. About ' + Math.max(1, Math.ceil(linked.length * 1.8 / 60)) + ' min.',
+      items.push(item('Update all values', 'Refresh the Discogs price and rarity for all ' + linked.length + ' linked records. About ' + Math.max(1, Math.ceil(linked.length * 1.8 / 60)) + ' min.',
         function () { startBulkUpdate(linked.map(function (r) { return r.id; }), 'Updating values'); }, !linked.length));
     }
-    items.push(item('Refresh', 'Pull the latest records from the family Sheet.', function () { loadAll().then(function () { toast('Up to date'); }); }));
-    items.push(item('Export CSV', 'Download your crate as a spreadsheet file.', exportCsv, !mine.length));
+    if (isMovies() && state.tmdb) {
+      var thin = mine.filter(function (r) { return r.tmdbId && (!r.artist || !r.runtime || !r.coverUrl); });
+      items.push(item('Fill in missing movie details', thin.length + ' movie' + (thin.length === 1 ? ' is' : 's are') + ' missing a director, runtime or poster.',
+        function () { startBulkUpdate(thin.map(function (r) { return r.id; }), 'Filling in movie details', fillMovieDetails, 250); }, !thin.length));
+    }
+    items.push(item('Refresh', L('Pull the latest records from the family Sheet.', 'Pull the latest from the family Sheet.'), function () { loadAll().then(function () { toast('Up to date'); }); }));
+    items.push(item('Export CSV', L('Download your crate as a spreadsheet file.', 'Download your movie shelf as a spreadsheet file.'), exportCsv, !mine.length));
     items.push(item('Invite family', 'Copy a link that signs family in without the passcode.', openInvite));
     showModal(h('div', null,
       h('div', { class: 'modal-head' }, h('h2', { text: 'More' }),
@@ -2077,9 +2493,11 @@
   function ownersOf(rec, excludeId) {
     var names = {};
     state.records.forEach(function (r) {
-      if (r.id === excludeId) return;
-      var same = (rec.discogsId && r.discogsId === rec.discogsId) ||
-        (rec.artist && rec.title && norm(r.artist) === norm(rec.artist) && norm(r.title) === norm(rec.title));
+      if (r.id === excludeId || mediaOf(r) !== mediaOf(rec)) return;
+      var same = mediaOf(rec) === 'movie'
+        ? (rec.tmdbId && r.tmdbId === rec.tmdbId) || (!rec.tmdbId && rec.title && norm(r.title) === norm(rec.title) && (!rec.year || !r.year || String(r.year) === String(rec.year)))
+        : (rec.discogsId && r.discogsId === rec.discogsId) ||
+          (rec.artist && rec.title && norm(r.artist) === norm(rec.artist) && norm(r.title) === norm(rec.title));
       if (same) names[r.owner === state.me ? 'you' : r.owner] = true;
     });
     return Object.keys(names);
@@ -2234,18 +2652,34 @@
     state.openId = id;
     var kv = h('dl', { class: 'kv' });
     function row(k, v) { if (v === '' || v === null || v === undefined) return; kv.appendChild(h('dt', { text: k })); kv.appendChild(h('dd', { text: String(v) })); }
+    var movie = mediaOf(r) === 'movie';
     if (!mine) row('Owner', r.owner);
     row('Year', r.year);
-    row('Label', [r.label, r.catno].filter(Boolean).join(' · '));
-    row('Country', r.country);
-    row('Format', r.format);
-    row('Variant', r.variant);
-    row('Media', r.mediaGrade ? GRADE_LABELS[r.mediaGrade] || r.mediaGrade : '');
-    row('Sleeve', r.sleeveGrade ? GRADE_LABELS[r.sleeveGrade] || r.sleeveGrade : '');
+    if (movie) {
+      row(/,/.test(r.artist) && /season/.test(r.runtime) ? 'Created by' : 'Director', r.artist);
+      row('Format', r.format);
+      row('Edition', r.variant);
+      row('Sealed', r.sealed === 'yes' ? 'Yes, still sealed' : '');
+      row('Studio', r.label);
+      row('Region', r.country);
+      row('Runtime', r.runtime);
+      row('Genres', r.genres);
+      row('Disc', r.mediaGrade);
+      row('Case', r.sleeveGrade);
+      row('Barcode', r.barcode);
+    } else {
+      row('Label', [r.label, r.catno].filter(Boolean).join(' · '));
+      row('Country', r.country);
+      row('Format', r.format);
+      row('Variant', r.variant);
+      row('Media', r.mediaGrade ? GRADE_LABELS[r.mediaGrade] || r.mediaGrade : '');
+      row('Sleeve', r.sleeveGrade ? GRADE_LABELS[r.sleeveGrade] || r.sleeveGrade : '');
+    }
     row('Shelf', r.shelf);
     row('Paid', money(r.pricePaid));
     row('Est. value', r.estValue !== '' ? money(r.estValue) + (r.valueUpdated ? ' (as of ' + niceDate(r.valueUpdated) + ')' : '') : '');
-    row('Spins', Number(r.spins) ? r.spins + (r.lastPlayed ? ' · last ' + niceDate(r.lastPlayed) : '') : '0');
+    if (Number(r.have) && mediaOf(r) === 'vinyl') row('Rarity', (isRare(r) ? '💎 Rare: ' : '') + Number(r.have).toLocaleString() + ' Discogs members own this pressing, ' + (Number(r.want) || 0).toLocaleString() + ' want it');
+    row(movie ? 'Watched' : 'Spins', Number(r.spins) ? r.spins + (movie ? (Number(r.spins) === 1 ? ' time' : ' times') : '') + (r.lastPlayed ? ' · last ' + niceDate(r.lastPlayed) : '') : (movie ? 'Not yet' : '0'));
     row('Added', niceDate(r.addedAt));
     row('Notes', r.notes);
 
@@ -2261,8 +2695,8 @@
       });
       actions.appendChild(spinBtn);
       actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(r.id, r); } }));
-      if (!r.coverUrl) actions.appendChild(h('button', { class: 'btn', type: 'button', text: '📷 Add cover photo', onclick: function () { openForm(r.id, r, { pickPhoto: true }); } }));
-      if (r.discogsId && state.discogs) {
+      if (!r.coverUrl) actions.appendChild(h('button', { class: 'btn', type: 'button', text: movie ? '📷 Add a photo' : '📷 Add cover photo', onclick: function () { openForm(r.id, r, { pickPhoto: true }); } }));
+      if (r.discogsId && state.discogs && !movie) {
         var valBtn = h('button', { class: 'btn', type: 'button', text: 'Refresh value' });
         valBtn.addEventListener('click', function () {
           valBtn.disabled = true; valBtn.textContent = 'Checking Discogs…';
@@ -2279,12 +2713,14 @@
         if (delBtn.getAttribute('data-armed') !== '1') { delBtn.setAttribute('data-armed', '1'); delBtn.textContent = 'Tap again to delete'; return; }
         delBtn.disabled = true;
         api('delete', { owner: state.me, id: r.id }).then(function () {
-          removeLocal(r.id); closeModal(); toast('Record removed'); render();
+          removeLocal(r.id); closeModal(); toast(movie ? 'Movie removed' : 'Record removed'); render();
         }).catch(function (err) { toast(err.message, true); delBtn.disabled = false; });
       });
       actions.appendChild(delBtn);
     }
-    if (r.discogsId) {
+    var tm = movie && String(r.tmdbId || '').match(/^(movie|tv):(\d+)$/);
+    if (tm) actions.appendChild(h('a', { class: 'btn ghost', href: 'https://www.themoviedb.org/' + tm[1] + '/' + tm[2], target: '_blank', rel: 'noopener', text: 'View on TMDB ↗' }));
+    if (r.discogsId && !movie) {
       actions.appendChild(h('a', { class: 'btn ghost', href: 'https://www.discogs.com/release/' + encodeURIComponent(r.discogsId), target: '_blank', rel: 'noopener', text: 'View on Discogs ↗' }));
     }
 
@@ -2292,7 +2728,7 @@
       h('div', { class: 'modal-head' },
         h('div', null, h('h2', { text: r.title }), h('div', { class: 'sub', text: r.artist })),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
-      h('div', { class: 'detail' },
+      h('div', { class: 'detail' + (movie ? ' detail-movie' : '') },
         zoomableCover(r),
         h('div', null, kv,
           others.length ? h('div', { class: 'notice small', text: 'Also in the family: ' + others.join(', ') }) : null)),
@@ -2305,7 +2741,8 @@
   function undoSpin(id) {
     api('unspin', { owner: state.me, id: id }).then(function (out) {
       upsertLocal(out.record);
-      toast('Spin undone');
+      var ur = findRec(id);
+      toast(ur && mediaOf(ur) === 'movie' ? 'Watch undone' : 'Spin undone');
       if (state.openId === id && modal.open) openDetail(id);
       render();
     }).catch(function (err) { toast(err.message, true); });
@@ -2503,8 +2940,10 @@
   }
 
   /** Homography mapping the square [0,S]² (tl,tr,br,bl) onto the quad. Returns 8 coefficients. */
-  function squareToQuad(S, q) {
-    var src = [[0, 0], [S, 0], [S, S], [0, S]], M = [], v = [];
+  function squareToQuad(S, q) { return rectToQuad(S, S, q); }
+  /** Homography from a W×H rectangle to the quad (used to straighten the photo). */
+  function rectToQuad(W, H, q) {
+    var src = [[0, 0], [W, 0], [W, H], [0, H]], M = [], v = [];
     for (var i = 0; i < 4; i++) {
       var x = src[i][0], y = src[i][1], X = q[i].x, Y = q[i].y;
       M.push([x, y, 1, 0, 0, 0, -x * X, -y * X]); v.push(X);
@@ -2526,14 +2965,16 @@
   }
 
   /** Straighten the quad from the source pixels into an S×S square (bilinear sampling). */
-  function warpToSquare(src, q, S) {
-    var hm = squareToQuad(S, q), out = new ImageData(S, S), o = out.data, d = src.data, sw = src.width, sh = src.height;
-    for (var y = 0; y < S; y++) for (var x = 0; x < S; x++) {
+  function warpToSquare(src, q, S) { return warpToRect(src, q, S, S); }
+  /** …or into a W×H rectangle (movie cases are taller than they are wide). */
+  function warpToRect(src, q, W, S) {
+    var hm = rectToQuad(W, S, q), out = new ImageData(W, S), o = out.data, d = src.data, sw = src.width, sh = src.height;
+    for (var y = 0; y < S; y++) for (var x = 0; x < W; x++) {
       var den = hm[6] * x + hm[7] * y + 1;
       var fx = (hm[0] * x + hm[1] * y + hm[2]) / den, fy = (hm[3] * x + hm[4] * y + hm[5]) / den;
       var x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
       x0 = clamp(x0, 0, sw - 2); y0 = clamp(y0, 0, sh - 2);
-      var i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, oi = (y * S + x) * 4;
+      var i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, oi = (y * W + x) * 4;
       for (var ch = 0; ch < 3; ch++) {
         o[oi + ch] = (d[i00 + ch] * (1 - ax) + d[i10 + ch] * ax) * (1 - ay) + (d[i01 + ch] * (1 - ax) + d[i11 + ch] * ax) * ay;
       }
@@ -2573,16 +3014,19 @@
 
   /** A cover editor for the add/edit form. Returns { el, pick(), hasPhoto(), commit() };
    *  commit() resolves to the URL to save ('' if removed, null if unchanged). */
-  function coverPicker(initialUrl) {
+  /** aspect = width / height of the finished cover: 1 for records, 0.8 for movie cases and steelbooks. */
+  function coverPicker(initialUrl, aspect) {
+    aspect = aspect || 1;
     var url = initialUrl || '';
+    var thing = aspect === 1 ? 'record cover' : 'case';
     var src = null, srcData = null, quad = null, removed = false, enhanceOn = store.get('enhance', true), detected = false;
     var preview = h('div', { class: 'cover-edit-preview' });
     // Two inputs: one with capture opens the camera directly on phones; the other opens the photo library/files.
     var file = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', 'aria-label': 'Choose a cover photo' });
     var cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden cam-input', 'aria-label': 'Take a cover photo' });
     var hasCamera = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
-    var stage = h('canvas', { class: 'corner-stage', 'aria-label': 'Photo. Drag the four corner handles onto the corners of the record cover.' });
-    var out = h('canvas', { class: 'corner-preview', width: '240', height: '240', 'aria-label': 'Preview of the straightened cover' });
+    var stage = h('canvas', { class: 'corner-stage', 'aria-label': 'Photo. Drag the four corner handles onto the corners of the ' + thing + '.' });
+    var out = h('canvas', { class: 'corner-preview', width: String(Math.round(240 * aspect)), height: '240', 'aria-label': 'Preview of the straightened cover' });
     var status = h('div', { class: 'small corner-status', 'aria-live': 'polite' });
     var enh = h('input', { type: 'checkbox', 'aria-label': 'Enhance colors and sharpness' });
     enh.checked = enhanceOn;
@@ -2598,7 +3042,9 @@
           h('button', { class: 'btn small', type: 'button', text: '↺ Auto-detect', onclick: function () { autoDetect(); schedule(); } }),
           h('button', { class: 'btn small', type: 'button', text: '⤢ Whole photo', onclick: function () { quad = fullQuad(1); setStatus('Using the whole photo. Drag the corners to trim.'); schedule(); } }),
           h('button', { class: 'btn small ghost', type: 'button', text: 'Cancel photo', onclick: function () { src = srcData = quad = null; editor.hidden = true; refresh(); } }))),
-      h('p', { class: 'small muted', style: 'margin:2px 0 0', text: 'Tip: lay the record on a plain surface and tilt it away from lights to avoid glare. The photo is saved when you save the record.' }));
+      h('p', { class: 'small muted', style: 'margin:2px 0 0', text: aspect === 1
+        ? 'Tip: lay the record on a plain surface and tilt it away from lights to avoid glare. The photo is saved when you save the record.'
+        : 'Tip: lay the case flat on a plain surface. Steelbooks are shiny, so tilt them away from lights. The photo is saved when you save.' }));
     var camBtn = h('button', { class: 'btn small', type: 'button', onclick: function () { cam.click(); } });
     camBtn.hidden = !hasCamera;
     var pickBtn = h('button', { class: 'btn small', type: 'button', onclick: function () { file.click(); } });
@@ -2627,9 +3073,9 @@
       detected = !!q;
       if (q) { quad = q; setStatus('Found the cover. Drag a corner if it’s not quite right.'); }
       else {
-        var side = Math.min(src.width, src.height) * 0.8, cx0 = src.width / 2, cy0 = src.height / 2;
-        quad = [{ x: cx0 - side / 2, y: cy0 - side / 2 }, { x: cx0 + side / 2, y: cy0 - side / 2 }, { x: cx0 + side / 2, y: cy0 + side / 2 }, { x: cx0 - side / 2, y: cy0 + side / 2 }];
-        setStatus('Couldn’t spot the edges. Drag the four corners onto the cover’s corners.');
+        var hh = Math.min(src.height, src.width / aspect) * 0.8, ww = hh * aspect, cx0 = src.width / 2, cy0 = src.height / 2;
+        quad = [{ x: cx0 - ww / 2, y: cy0 - hh / 2 }, { x: cx0 + ww / 2, y: cy0 - hh / 2 }, { x: cx0 + ww / 2, y: cy0 + hh / 2 }, { x: cx0 - ww / 2, y: cy0 + hh / 2 }];
+        setStatus('Couldn’t spot the edges. Drag the four corners onto the ' + thing + '’s corners.');
       }
     }
 
@@ -2672,7 +3118,7 @@
       c.setTransform(1, 0, 0, 1, 0, 0);
     }
     function render(size) {
-      var img = warpToSquare(srcData, quad, size);
+      var img = warpToRect(srcData, quad, Math.round(size * aspect), size);
       return enhanceOn ? enhanceImage(img) : img;
     }
     function drawPreview() { if (src) out.getContext('2d').putImageData(render(240), 0, 0); }
@@ -2730,7 +3176,7 @@
 
     function exportCover() {
       var cv = document.createElement('canvas');
-      cv.width = cv.height = COVER_OUT;
+      cv.width = Math.round(COVER_OUT * aspect); cv.height = COVER_OUT;
       cv.getContext('2d').putImageData(render(COVER_OUT), 0, 0);
       var q = 0.86, dataUrl = cv.toDataURL('image/jpeg', q);
       while (dataUrl.length > 1400000 && q > 0.4) { q -= 0.12; dataUrl = cv.toDataURL('image/jpeg', q); }
@@ -2750,9 +3196,14 @@
     };
   }
 
+  var MOVIE_GRADES = ['', 'New', 'Like New', 'Very Good', 'Good', 'Fair', 'Poor'];
+  var MOVIE_FORMATS = ['4K UHD', '4K UHD + Blu-ray', 'Blu-ray', '3D Blu-ray', 'DVD', 'Blu-ray + DVD', 'HD DVD', 'VHS', 'LaserDisc'];
+  var MOVIE_EDITIONS = ['Steelbook', 'Slipcover', 'Criterion', 'Collector’s Edition', 'Limited Edition', 'Box Set', 'Best Buy Exclusive', 'Target Exclusive', 'Walmart Exclusive', 'Numbered', 'Lenticular', 'Arrow', 'Shout! Factory', 'Vinegar Syndrome', 'Imported'];
+
   function openForm(id, data, opts) {
     opts = opts || {};
     var editing = !!id;
+    var movie = (data.media || (editing ? 'vinyl' : state.media)) === 'movie';
     var f = {};
     function field(name, label, opts) {
       opts = opts || {};
@@ -2771,6 +3222,12 @@
         el = h('input', { name: name, type: opts.type || 'text', inputmode: opts.inputmode, list: opts.list, placeholder: opts.placeholder || '', step: opts.step, min: opts.min });
         el.value = (data[name] === undefined || data[name] === null) ? '' : data[name];
       }
+      if (opts.type === 'checkbox') {
+        el = h('input', { name: name, type: 'checkbox' });
+        el.checked = data[name] === 'yes';
+        f[name] = el;
+        return h('label', { class: 'field check-field' + (opts.span ? ' span-all' : '') }, el, h('span', { text: label }));
+      }
       f[name] = el;
       return h('div', { class: 'field' + (opts.span ? ' span-all' : '') }, h('label', { text: label }), el);
     }
@@ -2778,19 +3235,27 @@
     var shelves = uniqueShelves(myRecords());
     var datalist = h('datalist', { id: 'shelfList' }, shelves.map(function (s) { return h('option', { value: s }); }));
     var dupes = ownersOf(data, id);
-    var cover = coverPicker(data.coverUrl);
+    var cover = coverPicker(data.coverUrl, movie ? 0.8 : 1);
     window.__vvCover = cover; // inspected by tests
     window.__vvDetect = detectCover;
-    var saveBtn = h('button', { class: 'btn primary', type: 'submit', text: editing ? 'Save changes' : 'Add to my crate' });
+    var addLabel = movie ? 'Add to my shelf' : 'Add to my crate';
+    var saveBtn = h('button', { class: 'btn primary', type: 'submit', text: editing ? 'Save changes' : addLabel });
 
     var form = h('form', {
       onsubmit: function (e) {
         e.preventDefault();
         var rec = {};
-        Object.keys(f).forEach(function (k) { rec[k] = f[k].value.trim(); });
-        if (!rec.artist || !rec.title) { toast('Artist and title are required.', true); return; }
-        rec.discogsId = data.discogsId || '';
-        rec.tracklist = data.tracklist || '';
+        Object.keys(f).forEach(function (k) { rec[k] = f[k].type === 'checkbox' ? (f[k].checked ? 'yes' : '') : f[k].value.trim(); });
+        if (movie) {
+          if (!rec.title) { toast('A title is required.', true); return; }
+          rec.media = 'movie';
+          ['tmdbId', 'runtime', 'genres'].forEach(function (k) { rec[k] = data[k] || ''; });
+        } else {
+          if (!rec.artist || !rec.title) { toast('Artist and title are required.', true); return; }
+          rec.discogsId = data.discogsId || '';
+          rec.tracklist = data.tracklist || '';
+          if (data.have !== undefined && data.have !== '') { rec.have = data.have; rec.want = data.want; }
+        }
         if (!editing) rec.valueUpdated = data.valueUpdated || '';
         else if (String(rec.estValue) !== String(data.estValue === undefined ? '' : data.estValue)) rec.valueUpdated = new Date().toISOString();
         saveBtn.disabled = true; saveBtn.textContent = cover.hasPhoto() ? 'Uploading photo…' : 'Saving…';
@@ -2801,43 +3266,70 @@
         });
         call.then(function (out) {
           upsertLocal(out.record);
-          toast(editing ? 'Saved' : 'Added to your crate');
-          if (!editing) { state.add.results = null; state.add.q = ''; }
+          toast(editing ? 'Saved' : (movie ? 'Added to your shelf' : 'Added to your crate'));
+          if (!editing) { state.add.results = null; state.add.q = ''; state.add.upc = null; }
           openDetail(out.record.id);
           if (!editing) setView('mine'); else render();
-        }).catch(function (err) { toast(err.message, true); saveBtn.disabled = false; saveBtn.textContent = editing ? 'Save changes' : 'Add to my crate'; });
+        }).catch(function (err) { toast(err.message, true); saveBtn.disabled = false; saveBtn.textContent = editing ? 'Save changes' : addLabel; });
       }
     },
       h('div', { class: 'modal-head' },
-        h('h2', { text: editing ? 'Edit record' : 'Add to my crate' }),
+        h('h2', { text: editing ? (movie ? 'Edit movie' : 'Edit record') : addLabel }),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
       dupes.length ? h('div', { class: 'notice warn', text: 'Heads up: already owned by ' + dupes.join(', ') + '.' }) : null,
-      h('div', { class: 'form-section', text: 'Cover' }),
+      h('div', { class: 'form-section', text: movie ? 'Cover / case photo' : 'Cover' }),
       cover.el,
-      h('div', { class: 'form-section', text: 'The record' }),
-      h('div', { class: 'form-grid' },
-        field('artist', 'Artist *'), field('title', 'Title *'),
-        field('year', 'Year', { inputmode: 'numeric' }), field('label', 'Label'),
-        field('catno', 'Catalog #'), field('country', 'Country'),
-        field('format', 'Format', { span: true, placeholder: 'LP, Album, Reissue, 180g' }),
-        field('variant', 'Variant / pressing', { span: true, placeholder: 'e.g. red marble, 1st pressing, signed' })),
+      movie ? movieFields() : recordFields(),
       h('div', { class: 'form-section', text: 'Your copy' }),
       h('div', { class: 'form-grid' },
-        field('mediaGrade', 'Media grade', { type: 'select', options: GRADES }),
-        field('sleeveGrade', 'Sleeve grade', { type: 'select', options: GRADES }),
-        field('shelf', 'Shelf / crate', { list: 'shelfList', placeholder: 'e.g. Living room A' }),
+        movie ? field('mediaGrade', 'Disc condition', { type: 'select', options: MOVIE_GRADES }) : field('mediaGrade', 'Media grade', { type: 'select', options: GRADES }),
+        movie ? field('sleeveGrade', 'Case / steelbook condition', { type: 'select', options: MOVIE_GRADES }) : field('sleeveGrade', 'Sleeve grade', { type: 'select', options: GRADES }),
+        movie ? field('sealed', 'Still sealed', { type: 'checkbox', span: true }) : null,
+        field('shelf', movie ? 'Shelf' : 'Shelf / crate', { list: 'shelfList', placeholder: movie ? 'e.g. Media room, top' : 'e.g. Living room A' }),
         field('pricePaid', 'Price paid ($)', { type: 'number', inputmode: 'decimal', step: '0.01', min: '0' }),
         field('estValue', 'Est. value ($)', { type: 'number', inputmode: 'decimal', step: '0.01', min: '0' }),
         field('coverUrl', 'Cover image URL (optional)', { type: 'url', placeholder: 'https://… (or use Add photo above)' }),
         field('notes', 'Notes', { type: 'textarea', span: true })),
-      data.discogsId ? h('p', { class: 'muted small', text: 'Est. value starts at the lowest current Discogs listing, which isn’t the same as what copies actually sell for. Adjust it if you know better.' }) : null,
+      movie ? h('p', { class: 'muted small', text: 'There’s no price lookup for movies, so Est. value is whatever you type (eBay sold listings are a good guide for steelbooks).' }) : null,
+      data.discogsId && !movie ? h('p', { class: 'muted small', text: 'Est. value starts at the lowest current Discogs listing, which isn’t the same as what copies actually sell for. Adjust it if you know better.' }) : null,
       datalist,
+      h('datalist', { id: 'formatList' }, MOVIE_FORMATS.map(function (s2) { return h('option', { value: s2 }); })),
       h('div', { class: 'actions' }, saveBtn, h('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: closeModal })));
 
     showModal(form);
     // Opened from "Add cover photo": go straight to the camera on phones, files on computers (must happen inside the same tap).
     if (opts.pickPhoto) cover.pick();
-    else setTimeout(function () { (data.artist ? f.mediaGrade : f.artist).focus(); }, 50);
+    else setTimeout(function () { (movie ? (data.title ? f.format : f.title) : (data.artist ? f.mediaGrade : f.artist)).focus(); }, 50);
+
+    function recordFields() {
+      return [h('div', { class: 'form-section', text: 'The record' }),
+        h('div', { class: 'form-grid' },
+          field('artist', 'Artist *'), field('title', 'Title *'),
+          field('year', 'Year', { inputmode: 'numeric' }), field('label', 'Label'),
+          field('catno', 'Catalog #'), field('country', 'Country'),
+          field('format', 'Format', { span: true, placeholder: 'LP, Album, Reissue, 180g' }),
+          field('variant', 'Variant / pressing', { span: true, placeholder: 'e.g. red marble, 1st pressing, signed' }))];
+    }
+    function movieFields() {
+      var ed = field('variant', 'Edition', { span: true, placeholder: 'e.g. Steelbook, Best Buy Exclusive' });
+      // Tap a chip to add/remove that edition word.
+      var chips = h('div', { class: 'chips edition-chips' }, MOVIE_EDITIONS.map(function (e) {
+        var on = function () { return f.variant.value.split(/\s*,\s*/).indexOf(e) >= 0; };
+        var b = h('button', { type: 'button', class: 'chip text-only' + (on() ? ' active' : ''), text: e, onclick: function () {
+          var parts = f.variant.value.split(/\s*,\s*/).filter(Boolean);
+          parts = on() ? parts.filter(function (x) { return x !== e; }) : parts.concat(e);
+          f.variant.value = parts.join(', '); b.classList.toggle('active', on());
+        } });
+        return b;
+      }));
+      return [h('div', { class: 'form-section', text: 'The movie' }),
+        h('div', { class: 'form-grid' },
+          field('title', 'Title *', { span: true }),
+          field('year', 'Year', { inputmode: 'numeric' }), field('artist', 'Director'),
+          field('format', 'Format', { list: 'formatList', placeholder: '4K UHD, Blu-ray, DVD…' }), field('label', 'Studio / distributor', { placeholder: 'e.g. Arrow, Criterion, Warner' }),
+          field('country', 'Region', { placeholder: 'A, B, Region-free' }), field('barcode', 'Barcode (UPC)', { inputmode: 'numeric' }),
+          ed, h('div', { class: 'span-all' }, chips))];
+    }
   }
 
   /* ---------------- Invite link ---------------- */
@@ -2882,18 +3374,22 @@
   /* ---------------- CSV export ---------------- */
 
   function exportCsv() {
-    var cols = ['artist', 'title', 'year', 'label', 'catno', 'country', 'format', 'variant', 'mediaGrade', 'sleeveGrade',
-      'shelf', 'pricePaid', 'estValue', 'spins', 'lastPlayed', 'addedAt', 'notes', 'discogsId'];
+    var cols = isMovies()
+      ? ['title', 'year', 'artist', 'format', 'variant', 'label', 'country', 'barcode', 'sealed', 'mediaGrade', 'sleeveGrade',
+        'shelf', 'pricePaid', 'estValue', 'spins', 'lastPlayed', 'addedAt', 'runtime', 'genres', 'notes', 'tmdbId']
+      : ['artist', 'title', 'year', 'label', 'catno', 'country', 'format', 'variant', 'mediaGrade', 'sleeveGrade',
+        'shelf', 'pricePaid', 'estValue', 'have', 'want', 'spins', 'lastPlayed', 'addedAt', 'notes', 'discogsId'];
+    var heads = isMovies() ? { artist: 'director', label: 'studio', country: 'region', variant: 'edition', mediaGrade: 'discCondition', sleeveGrade: 'caseCondition', spins: 'watches', lastPlayed: 'lastWatched' } : {};
     function cell(v) {
       var s = v === null || v === undefined ? '' : String(v);
       if (/^[=+\-@]/.test(s) && !/^-?\d/.test(s)) s = "'" + s;
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }
-    var lines = [cols.join(',')].concat(sortRecords(myRecords(), 'artist').map(function (r) {
+    var lines = [cols.map(function (c) { return heads[c] || c; }).join(',')].concat(sortRecords(myRecords(), isMovies() ? 'title' : 'artist').map(function (r) {
       return cols.map(function (c) { return cell(r[c]); }).join(',');
     }));
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    var a = h('a', { href: URL.createObjectURL(blob), download: 'vinyl-vault-' + state.me.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.csv' });
+    var a = h('a', { href: URL.createObjectURL(blob), download: L('vinyl-vault-', 'movie-shelf-') + state.me.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.csv' });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
@@ -2945,7 +3441,19 @@
 
   function themeId() { var t = document.documentElement.getAttribute('data-theme'); return THEMES[t] ? t : DEFAULT_THEME; }
   function theme() { return THEMES[themeId()]; }
-  function T(key) { var c = theme().copy; return c[key] !== undefined ? c[key] : COPY[key]; }
+  // Movie wording: always used for these keys; theme wording is kept for the rest unless it's vinyl-only.
+  var MOVIE_COPY = {
+    spin: '▶ Watch it', undo: 'Undo', nowPlaying: 'Now showing', emptyTitle: 'Your shelf is empty',
+    emptyBody: 'Tap “+ Add” to search a title, scan a barcode, or import from blu-ray.com.', familyEmptyTitle: 'No movies yet',
+    addTitle: 'Add movies', countLabel: 'movies', loading: 'Loading the shelves…'
+  };
+  var MOVIE_ALWAYS = { emptyTitle: 1, emptyBody: 1, familyEmptyTitle: 1, addTitle: 1, countLabel: 1 };
+  function T(key) {
+    var c = theme().copy, v = c[key] !== undefined ? c[key] : COPY[key];
+    // Themes that keep the default wording get the movie wording; theme-specific wording (VHS "PLAY ▶") stays unless it's vinyl-only.
+    if (state.media === 'movie' && MOVIE_COPY[key] !== undefined && (MOVIE_ALWAYS[key] || v === COPY[key] || /needle|spin|turntable|side a|press play|crate|record/i.test(v))) return MOVIE_COPY[key];
+    return v;
+  }
   function reducedMotion() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
 
   function applyTheme(t) {
@@ -3065,6 +3573,14 @@
         h('div', { class: 'np-synth-grid' }),
         h('div', { class: 'np-time' }));
     }
+    if (kind === 'cinema') {
+      return h('div', { class: 'np-stage np-cinema' },
+        h('div', { class: 'np-curtain l' }), h('div', { class: 'np-curtain r' }),
+        h('div', { class: 'np-screen' }, h('div', { class: 'np-poster', style: st })),
+        h('div', { class: 'np-beam' }),
+        h('div', { class: 'np-seats' }),
+        h('div', { class: 'np-time' }));
+    }
     return h('div', { class: 'np-stage np-turntable' },
       h('div', { class: 'np-plinth' },
         h('div', { class: 'np-platter' }, h('div', { class: 'np-disc' }, h('div', { class: 'np-label', style: st }))),
@@ -3077,14 +3593,16 @@
     clearInterval(npTimer);
     clear(npDialog);
     var started = Date.now();
-    var stage = buildStage(theme().np, r);
+    var movie = mediaOf(r) === 'movie';
+    var stage = buildStage(movie ? (theme().np === 'vhs' ? 'vhs' : 'cinema') : theme().np, r);
     var undoBtn = h('button', { class: 'btn', type: 'button', text: T('undo') });
     undoBtn.addEventListener('click', function () { closeNowPlaying(); undoSpin(r.id); });
     var box = h('div', { class: 'np-box' },
       h('div', { class: 'np-kicker', text: T('nowPlaying') }),
       stage,
       h('div', { class: 'np-info' }, h('div', { class: 'np-title', text: r.title }), h('div', { class: 'np-artist', text: r.artist })),
-      h('div', { class: 'np-meta small', text: 'Spin #' + r.spins + (r.mediaGrade ? ' · ' + r.mediaGrade : '') }),
+      h('div', { class: 'np-meta small', text: movie ? 'Watch #' + r.spins + [r.format, r.runtime].filter(Boolean).map(function (x) { return ' · ' + x; }).join('')
+        : 'Spin #' + r.spins + (r.mediaGrade ? ' · ' + r.mediaGrade : '') }),
       h('div', { class: 'actions np-actions' },
         h('button', { class: 'btn primary', type: 'button', text: T('done'), onclick: closeNowPlaying }), undoBtn));
     npDialog.appendChild(box);
@@ -3125,7 +3643,7 @@
   if (API_URL && state.code) {
     var cache = store.get('cache', null);
     if (cache && cache.records) {
-      state.members = cache.members || []; state.records = cache.records; state.discogs = !!cache.discogs; state.loaded = true;
+      state.members = cache.members || []; state.records = cache.records; state.discogs = !!cache.discogs; state.tmdb = !!cache.tmdb; state.loaded = true;
     }
     render();
     loadAll(!!cache);

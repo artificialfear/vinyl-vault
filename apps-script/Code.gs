@@ -15,25 +15,34 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.5.1';
+var VV_VERSION = '1.6.0';
 
 var SHEETS = {
   records: {
     name: 'Records',
     headers: ['id', 'owner', 'artist', 'title', 'year', 'label', 'catno', 'country', 'format',
       'variant', 'discogsId', 'coverUrl', 'tracklist', 'mediaGrade', 'sleeveGrade', 'notes',
-      'pricePaid', 'estValue', 'valueUpdated', 'shelf', 'spins', 'lastPlayed', 'addedAt', 'updatedAt']
+      'pricePaid', 'estValue', 'valueUpdated', 'shelf', 'spins', 'lastPlayed', 'addedAt', 'updatedAt',
+      // 1.6.0 (movies). New columns only ever go on the END: rows are written by position.
+      'media', 'sealed', 'tmdbId', 'barcode', 'runtime', 'genres',
+      // 1.6.0 rarity: how many Discogs members own / want this pressing.
+      'have', 'want']
   },
   members: { name: 'Members', headers: ['name', 'color', 'addedAt'] },
   plays: { name: 'Plays', headers: ['recordId', 'owner', 'playedAt'] }
 };
 
-var NUMERIC_FIELDS = { pricePaid: true, estValue: true, spins: true };
+var NUMERIC_FIELDS = { pricePaid: true, estValue: true, spins: true, have: true, want: true };
 
 // Fields the client may set on add/update. Everything else is server-controlled.
 var EDITABLE_FIELDS = ['artist', 'title', 'year', 'label', 'catno', 'country', 'format', 'variant',
   'discogsId', 'coverUrl', 'tracklist', 'mediaGrade', 'sleeveGrade', 'notes', 'pricePaid',
-  'estValue', 'valueUpdated', 'shelf'];
+  'estValue', 'valueUpdated', 'shelf', 'media', 'sealed', 'tmdbId', 'barcode', 'runtime', 'genres', 'have', 'want'];
+
+// Movies (Blu-ray / 4K / DVD / steelbooks). For movies: artist = director, label = studio/distributor,
+// country = region, variant = edition, mediaGrade = disc condition, sleeveGrade = case condition.
+var MEDIA = ['vinyl', 'movie'];
+var MOVIE_GRADES = ['New', 'Like New', 'Very Good', 'Good', 'Fair', 'Poor'];
 
 var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
 
@@ -74,9 +83,9 @@ function handle_(req) {
 
   switch (req.action) {
     case 'ping':
-      return { ok: true, version: VV_VERSION, discogs: !!props.getProperty('DISCOGS_TOKEN') };
+      return { ok: true, version: VV_VERSION, discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN') };
     case 'list':
-      return { ok: true, members: readMembers_(), records: readRecords_(), discogs: !!props.getProperty('DISCOGS_TOKEN') };
+      return { ok: true, members: readMembers_(), records: readRecords_(), discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN') };
     case 'addMember':
       return withLock_(function () { return addMember_(req.name); });
     case 'add':
@@ -103,6 +112,12 @@ function handle_(req) {
       return { ok: true, release: discogsRelease_(req.discogsId) };
     case 'refreshValue':
       return refreshValue_(req.owner, req.id);
+    case 'tmdbSearch':
+      return { ok: true, results: tmdbSearch_(req.q) };
+    case 'tmdbDetails':
+      return { ok: true, movie: tmdbDetails_(req.tmdbId) };
+    case 'upcLookup':
+      return upcLookup_(req.upc);
     default:
       throw new Error('Unknown action.');
   }
@@ -179,6 +194,7 @@ function normalizeRecord_(r) {
     out[h] = v;
   });
   if (out.spins === '') out.spins = 0;
+  if (MEDIA.indexOf(out.media) < 0) out.media = 'vinyl';   // rows from before 1.6.0
   return out;
 }
 
@@ -200,7 +216,15 @@ function sanitizeRecord_(input) {
       out[f] = /^https:\/\//i.test(url) ? url.slice(0, MAX_TEXT) : '';
     } else if (f === 'mediaGrade' || f === 'sleeveGrade') {
       var g = String(v || '');
-      out[f] = GRADES.indexOf(g) >= 0 ? g : '';
+      out[f] = GRADES.indexOf(g) >= 0 || MOVIE_GRADES.indexOf(g) >= 0 ? g : '';
+    } else if (f === 'media') {
+      out[f] = MEDIA.indexOf(String(v)) >= 0 ? String(v) : 'vinyl';
+    } else if (f === 'sealed') {
+      out[f] = (v === true || v === 'yes') ? 'yes' : '';
+    } else if (f === 'barcode') {
+      out[f] = String(v || '').replace(/\D/g, '').slice(0, 14);
+    } else if (f === 'tmdbId') {
+      out[f] = String(v || '').replace(/[^\w:]/g, '').slice(0, 20);
     } else {
       out[f] = cleanText_(v, f === 'notes' ? MAX_TEXT : 300);
     }
@@ -229,7 +253,7 @@ function cleanTracklist_(v) {
 function addRecord_(owner, input) {
   owner = requireMember_(owner);
   var rec = sanitizeRecord_(input);
-  if (!rec.artist || !rec.title) throw new Error('Artist and title are required.');
+  requireNames_(rec);
   var now = nowIso_();
   var row = {
     id: Utilities.getUuid(), owner: owner, spins: 0, lastPlayed: '', addedAt: now, updatedAt: now
@@ -239,6 +263,12 @@ function addRecord_(owner, input) {
     return row[h] === undefined ? '' : row[h];
   }));
   return { ok: true, record: normalizeRecord_(row) };
+}
+
+/** Records need an artist and title; movies only need a title (the director is optional). */
+function requireNames_(rec) {
+  if (rec.media === 'movie') { if (!rec.title) throw new Error('A title is required.'); return; }
+  if (!rec.artist || !rec.title) throw new Error('Artist and title are required.');
 }
 
 var MAX_BULK = 200;
@@ -256,7 +286,7 @@ function bulkAdd_(owner, inputs) {
   inputs.forEach(function (input) {
     var rec;
     try { rec = sanitizeRecord_(input); } catch (e) { skipped++; return; }
-    if (!rec.artist || !rec.title) { skipped++; return; }
+    try { requireNames_(rec); } catch (e) { skipped++; return; }
     var row = { id: Utilities.getUuid(), owner: owner, spins: 0, lastPlayed: '', addedAt: now, updatedAt: now };
     Object.keys(rec).forEach(function (k) { row[k] = rec[k]; });
     rows.push(headers.map(function (h) { return row[h] === undefined ? '' : row[h]; }));
@@ -277,7 +307,7 @@ function updateRecord_(owner, id, input) {
   var merged = {};
   Object.keys(found.record).forEach(function (k) { merged[k] = found.record[k]; });
   Object.keys(rec).forEach(function (k) { merged[k] = rec[k]; });
-  if (!merged.artist || !merged.title) throw new Error('Artist and title are required.');
+  requireNames_(merged);
   merged.updatedAt = nowIso_();
   writeRecordRow_(found.rowIndex, merged);
   if (found.record.coverUrl && found.record.coverUrl !== merged.coverUrl) trashOwnCover_(found.record.coverUrl);
@@ -585,6 +615,8 @@ function discogsRelease_(id) {
       return { position: t.position || '', title: t.title || '', duration: t.duration || '' };
     })),
     lowestPrice: (r.lowest_price === null || r.lowest_price === undefined) ? '' : Number(r.lowest_price),
+    have: r.community && r.community.have !== undefined ? Number(r.community.have) || 0 : '',
+    want: r.community && r.community.want !== undefined ? Number(r.community.want) || 0 : '',
     numForSale: r.num_for_sale || 0
   };
 }
@@ -598,6 +630,7 @@ function refreshValue_(owner, id) {
   owner = requireMember_(owner);
   // Read outside the lock (network call), then write under the lock.
   var found = findRecordRow_(id);
+  if (found.record.media === 'movie') throw new Error('Value lookups come from Discogs, which only covers vinyl. Type a value for movies instead.');
   if (found.record.owner !== owner) throw new Error('You can only update your own records.');
   if (!found.record.discogsId) throw new Error('This record is not linked to Discogs.');
   var rel = discogsRelease_(found.record.discogsId);
@@ -605,6 +638,7 @@ function refreshValue_(owner, id) {
     var fresh = findRecordRow_(id);
     var rec = fresh.record;
     if (rel.lowestPrice !== '') rec.estValue = rel.lowestPrice;
+    if (rel.have !== '') { rec.have = rel.have; rec.want = rel.want; }
     // Fill gaps left by imports, never overwrite what the owner typed.
     ['coverUrl', 'tracklist', 'year', 'label', 'catno', 'country', 'format'].forEach(function (f) {
       if (!rec[f] && rel[f]) rec[f] = f === 'tracklist' ? cleanTracklist_(rel[f]) : (f === 'coverUrl' ? rel[f] : cleanText_(rel[f], 300));
@@ -617,13 +651,154 @@ function refreshValue_(owner, id) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Movies: TMDB (search, posters, details) and UPC barcode lookup       */
+/* ------------------------------------------------------------------ */
+
+var TMDB_IMG = 'https://image.tmdb.org/t/p/';
+
+function tmdbFetch_(path) {
+  var key = PropertiesService.getScriptProperties().getProperty('TMDB_TOKEN');
+  if (!key) throw new Error('Movie lookups are off: add TMDB_TOKEN in Script Properties.');
+  key = String(key).trim();
+  // Accept either the long "API Read Access Token" (Bearer) or the short v3 "API Key".
+  var bearer = key.length > 40;
+  var url = 'https://api.themoviedb.org/3' + path + (bearer ? '' : (path.indexOf('?') >= 0 ? '&' : '?') + 'api_key=' + encodeURIComponent(key));
+  var res = UrlFetchApp.fetch(url, {
+    method: 'get', muteHttpExceptions: true,
+    headers: bearer ? { 'Authorization': 'Bearer ' + key, 'Accept': 'application/json' } : { 'Accept': 'application/json' }
+  });
+  var code = res.getResponseCode();
+  if (code === 401) throw new Error('TMDB rejected the key. Check TMDB_TOKEN in Script Properties.');
+  if (code === 429) throw new Error('TMDB is busy. Wait a few seconds and try again.');
+  if (code === 404) throw new Error('TMDB could not find that title.');
+  if (code !== 200) throw new Error('TMDB error (' + code + ').');
+  return JSON.parse(res.getContentText());
+}
+
+/** Movies and TV shows (box sets) matching free text. Ids are "movie:123" or "tv:456". */
+function tmdbSearch_(q) {
+  q = cleanText_(q, 120);
+  if (!q) return [];
+  var m = q.match(/^(.*?)\s*\(?((?:19|20)\d\d)\)?\s*$/);   // "Alien 1979" → year filter
+  var text = m && m[1] ? m[1] : q;
+  var data = tmdbFetch_('/search/multi?include_adult=false&language=en-US&query=' + encodeURIComponent(text));
+  var out = (data.results || []).filter(function (r) { return r.media_type === 'movie' || r.media_type === 'tv'; }).map(function (r) {
+    var date = r.release_date || r.first_air_date || '';
+    return {
+      tmdbId: r.media_type + ':' + r.id,
+      kind: r.media_type,
+      title: r.title || r.name || '',
+      year: date.slice(0, 4),
+      poster: r.poster_path ? TMDB_IMG + 'w342' + r.poster_path : '',
+      overview: String(r.overview || '').slice(0, 240)
+    };
+  });
+  if (m && m[2]) {
+    var y = m[2];
+    out.sort(function (a, b) { return (b.year === y) - (a.year === y); });
+  }
+  return out.slice(0, 20);
+}
+
+/** Full details for one movie / TV show, mapped onto record fields. */
+function tmdbDetails_(tmdbId) {
+  var parts = String(tmdbId || '').match(/^(movie|tv):(\d+)$/);
+  if (!parts) throw new Error('Missing TMDB id.');
+  var kind = parts[1], id = parts[2];
+  var r = tmdbFetch_('/' + kind + '/' + id + '?language=en-US&append_to_response=credits');
+  var crew = (r.credits && r.credits.crew) || [];
+  var directors = kind === 'tv'
+    ? (r.created_by || []).map(function (c) { return c.name; })
+    : crew.filter(function (c) { return c.job === 'Director'; }).map(function (c) { return c.name; });
+  var cast = ((r.credits && r.credits.cast) || []).slice(0, 6).map(function (c) { return c.name; });
+  var date = r.release_date || r.first_air_date || '';
+  var runtime = kind === 'tv' ? (r.number_of_seasons ? r.number_of_seasons + ' season' + (r.number_of_seasons === 1 ? '' : 's') : '') : (r.runtime ? r.runtime + ' min' : '');
+  return {
+    media: 'movie',
+    tmdbId: kind + ':' + r.id,
+    title: r.title || r.name || '',
+    artist: directors.slice(0, 3).join(', '),
+    year: date.slice(0, 4),
+    label: ((r.production_companies || [])[0] || {}).name || '',
+    coverUrl: r.poster_path ? TMDB_IMG + 'w780' + r.poster_path : '',
+    runtime: runtime,
+    genres: (r.genres || []).map(function (g) { return g.name; }).slice(0, 4).join(', '),
+    overview: String(r.overview || '').slice(0, 1000),
+    cast: cast.join(', ')
+  };
+}
+
+/**
+ * Barcode → product title (UPCitemdb's free tier, ~100 lookups/day, no key) → format/edition hints + TMDB matches.
+ * Product titles look like "The Batman (4K Ultra HD + Blu-ray + Digital) (Steelbook)".
+ */
+function upcLookup_(upc) {
+  var digits = String(upc || '').replace(/\D/g, '');
+  if (digits.length < 8) throw new Error('That barcode looks too short. Check the numbers under the bars.');
+  var res = UrlFetchApp.fetch('https://api.upcitemdb.com/prod/trial/lookup?upc=' + digits, { method: 'get', muteHttpExceptions: true, headers: { 'Accept': 'application/json' } });
+  var code = res.getResponseCode();
+  if (code === 429) throw new Error('Too many barcode lookups today (the free limit is about 100). Search by title instead.');
+  if (code !== 200 && code !== 404) throw new Error('Barcode lookup error (' + code + ').');
+  var data = code === 200 ? JSON.parse(res.getContentText()) : {};
+  var item = (data.items || [])[0];
+  if (!item || !item.title) return { ok: true, found: false, barcode: digits, results: [] };
+  var parsed = parseDiscTitle_(item.title);
+  var results = [];
+  if (PropertiesService.getScriptProperties().getProperty('TMDB_TOKEN') && parsed.title) {
+    try { results = tmdbSearch_(parsed.title); } catch (e) { results = []; }
+  }
+  return { ok: true, found: true, barcode: digits, product: String(item.title).slice(0, 200), studio: String(item.brand || '').slice(0, 100),
+    title: parsed.title, format: parsed.format, edition: parsed.edition, results: results };
+}
+
+/** Pull "4K UHD" / "Blu-ray" / "Steelbook" etc. out of a retail product title and return the clean movie title. */
+function parseDiscTitle_(t) {
+  var s = String(t || '');
+  var low = s.toLowerCase();
+  var fmts = [];
+  if (/4k|ultra\s*hd|uhd/.test(low)) fmts.push('4K UHD');
+  if (/blu-?ray|bd\b/.test(low) && !/3d/.test(low)) fmts.push('Blu-ray');
+  if (/3d/.test(low)) fmts.push('3D Blu-ray');
+  if (/\bdvd\b/.test(low)) fmts.push('DVD');
+  var eds = [];
+  [['steelbook', 'Steelbook'], ['slipcover|slip cover', 'Slipcover'], ['criterion', 'Criterion'], ['collector', "Collector's Edition"],
+    ['limited', 'Limited Edition'], ['box set|boxset|collection', 'Box Set'], ['best buy', 'Best Buy Exclusive'], ['target', 'Target Exclusive'],
+    ['walmart', 'Walmart Exclusive'], ['anniversary', 'Anniversary Edition']].forEach(function (e) {
+    if (new RegExp(e[0]).test(low)) eds.push(e[1]);
+  });
+  var title = s.replace(/[\[(][^\])]*[\])]/g, ' ')            // drop (…) and […]
+    .replace(/\b(4k|ultra\s*hd|uhd|blu-?ray|dvd|digital(\s*(hd|copy|code))?|steelbook|widescreen|full\s*screen|special edition|collector'?s edition)\b/ig, ' ')
+    .replace(/\s*[-–+,:|]\s*$/, '').replace(/\s{2,}/g, ' ').replace(/[\s\-–+,:|]+$/, '').trim();
+  return { title: title, format: fmts.join(' + '), edition: eds.join(', ') };
+}
+
+/* ------------------------------------------------------------------ */
 /* Helpers                                                              */
 /* ------------------------------------------------------------------ */
 
+var headersChecked_ = {};
 function sheet_(key) {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS[key].name);
   if (!sh) throw new Error('Missing "' + SHEETS[key].name + '" tab. Run setup() in the script editor.');
+  if (!headersChecked_[key]) { headersChecked_[key] = true; ensureHeaders_(sh, SHEETS[key].headers); }
   return sh;
+}
+
+/**
+ * Columns added in later versions are appended to the header row the first time a request touches the tab,
+ * so values written by position always land under a header (and existing rows simply read '' for them).
+ * Never reorders or renames: if the existing headers don't match the start of the list, it stops with an error.
+ */
+function ensureHeaders_(sh, headers) {
+  var have = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+  var n = 0;
+  while (n < headers.length && have[n] !== '' && have[n] !== null && have[n] !== undefined) n++;
+  for (var i = 0; i < n; i++) {
+    if (String(have[i]) !== headers[i]) throw new Error('The "' + sh.getName() + '" tab columns were changed by hand (column ' + (i + 1) + ' should be "' + headers[i] + '"). Undo that change or run setup().');
+  }
+  if (n === headers.length) return;
+  sh.getRange(1, n + 1, 1, headers.length - n).setValues([headers.slice(n)]).setFontWeight('bold');
+  sh.getRange(1, n + 1, sh.getMaxRows(), headers.length - n).setNumberFormat('@');
 }
 
 function readTable_(key) {

@@ -17,7 +17,14 @@ This takes about 15 minutes. Do it from your **personal** Google account, not yo
    - Copy the token.
 4. Add a second property: `DISCOGS_TOKEN` = that token.
 
-Both values stay on Google's side, so they never appear in the public GitHub repo.
+5. Optional, for the Movies side: get a TMDB key so movie search, posters and director/runtime details work.
+   - Make a free account at themoviedb.org and confirm your email.
+   - Go to **Settings → API** (themoviedb.org/settings/api) → **Create** → choose **Developer**, accept the terms, and fill in the short form (Type: Personal; App name: Vinyl Vault; URL: the GitHub Pages address; a one-line description).
+   - Copy the **API Read Access Token** (the long one). The shorter **API Key** works too.
+   - Add a property: `TMDB_TOKEN` = that token.
+   Barcode scanning of movies uses a free product lookup (about 100 scans a day) and needs no key.
+
+These values stay on Google's side, so they never appear in the public GitHub repo.
 
 ## 3. Deploy the web app
 1. Click **Deploy → New deployment** → gear → **Web app**.

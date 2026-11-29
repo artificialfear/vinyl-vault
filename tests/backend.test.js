@@ -526,4 +526,165 @@ test('replacing or deleting trashes the old uploaded photo, never other files', 
   assert.ok(call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id: id3 }).ok);
 });
 
+console.log('Movies (1.6.0)');
+
+test('an old Records tab (24 columns) gains the movie columns on the END, and old rows read as vinyl', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const sh = ctx.ss.getSheetByName('Records');
+  const oldHeaders = vm.runInContext('SHEETS.records.headers.slice(0, 24)', ctx);
+  sh._data.length = 0;
+  sh._data.push(oldHeaders.slice());
+  const vals = { id: 'r-old', owner: 'Mat', artist: 'Pink Floyd', title: 'Animals', spins: 3 };
+  sh._data.push(oldHeaders.map(h => (h in vals ? vals[h] : '')));
+  vm.runInContext('headersChecked_ = {};', ctx);   // a fresh execution: the header check runs once per request
+  const list = call(ctx, { code: CODE, action: 'list' });
+  assert.ok(list.ok, list.error);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(sh._data[0].slice(0, 24))), JSON.parse(JSON.stringify(oldHeaders)), 'existing headers untouched');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(sh._data[0].slice(24))), ['media', 'sealed', 'tmdbId', 'barcode', 'runtime', 'genres', 'have', 'want']);
+  const old = list.records.find(r => r.id === 'r-old');
+  assert.strictEqual(old.media, 'vinyl');
+  assert.strictEqual(old.spins, 3);
+  assert.strictEqual(old.title, 'Animals');
+  const m = addRec(ctx, 'Mat', { media: 'movie', title: 'Alien', sealed: 'yes', barcode: '0-24543-60263-3' });
+  assert.ok(m.ok, m.error);
+  const again = call(ctx, { code: CODE, action: 'list' }).records.find(r => r.title === 'Alien');
+  assert.strictEqual(again.media, 'movie');
+  assert.strictEqual(again.sealed, 'yes');
+  assert.strictEqual(again.barcode, '024543602633');
+});
+
+test('hand-edited headers stop with a clear error instead of misplacing data', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const sh = ctx.ss.getSheetByName('Records');
+  sh._data[0][3] = 'Album';
+  vm.runInContext('headersChecked_ = {};', ctx);
+  assert.match(call(ctx, { code: CODE, action: 'list' }).error, /changed by hand \(column 4 should be "title"\)/);
+});
+
+test('movies need only a title; vinyl still needs artist + title', () => {
+  const ctx = withMembers(env(), 'Chris');
+  assert.ok(addRec(ctx, 'Chris', { media: 'movie', title: 'Dune: Part Two' }).ok);
+  assert.match(addRec(ctx, 'Chris', { media: 'movie', artist: 'Denis Villeneuve' }).error, /title is required/);
+  assert.match(addRec(ctx, 'Chris', { title: 'Untitled' }).error, /Artist and title/);
+  const id = addRec(ctx, 'Chris', { media: 'movie', title: 'Heat' }).record.id;
+  assert.ok(call(ctx, { code: CODE, action: 'update', owner: 'Chris', id, record: { artist: '' } }).ok, 'clearing a movie director is fine');
+  const imp = call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: [{ media: 'movie', title: 'Ran' }, { media: 'movie' }, { title: 'No artist vinyl' }] });
+  assert.strictEqual(imp.records.length, 1); assert.strictEqual(imp.skipped, 2);
+});
+
+test('movie fields are cleaned: condition scale, media, sealed, barcode digits', () => {
+  const ctx = withMembers(env(), 'Chris');
+  const r = addRec(ctx, 'Chris', { media: 'movie', title: 'Alien', mediaGrade: 'Like New', sleeveGrade: 'Dented', sealed: true,
+    barcode: 'UPC 0 24543 60263 3', tmdbId: 'movie:348<script>', format: '4K UHD + Blu-ray', variant: 'Steelbook', runtime: '117 min', genres: 'Horror, Science Fiction' }).record;
+  assert.strictEqual(r.mediaGrade, 'Like New');
+  assert.strictEqual(r.sleeveGrade, '');
+  assert.strictEqual(r.sealed, 'yes');
+  assert.strictEqual(r.barcode, '024543602633');
+  assert.strictEqual(r.tmdbId, 'movie:348script');
+  assert.strictEqual(r.runtime, '117 min');
+  const v = addRec(ctx, 'Chris', { media: 'cassette', artist: 'A', title: 'B' }).record;
+  assert.strictEqual(v.media, 'vinyl');
+});
+
+test('refreshValue (Discogs) refuses movies with a helpful message', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 't' }), 'Chris');
+  const id = addRec(ctx, 'Chris', { media: 'movie', title: 'Alien' }).record.id;
+  assert.match(call(ctx, { code: CODE, action: 'refreshValue', owner: 'Chris', id }).error, /only covers vinyl/);
+});
+
+test('TMDB actions need a key; ping/list report it', () => {
+  const ctx = env();
+  assert.match(call(ctx, { code: CODE, action: 'tmdbSearch', q: 'alien' }).error, /add TMDB_TOKEN/);
+  assert.strictEqual(call(ctx, { code: CODE, action: 'ping' }).tmdb, false);
+  assert.strictEqual(call(env({ TMDB_TOKEN: 'k' }), { code: CODE, action: 'ping' }).tmdb, true);
+});
+
+test('tmdbSearch: movies + TV, posters, year hint, Bearer vs api_key', () => {
+  const long = 'eyJhbGciOiJIUzI1NiJ9.' + 'x'.repeat(60);
+  const ctx = env({ TMDB_TOKEN: long });
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { results: [
+    { media_type: 'movie', id: 1, title: 'Alien', release_date: '2003-10-31', poster_path: '/a.jpg' },
+    { media_type: 'person', id: 9, name: 'Ridley Scott' },
+    { media_type: 'movie', id: 348, title: 'Alien', release_date: '1979-05-25', poster_path: '/b.jpg', overview: 'In space…' },
+    { media_type: 'tv', id: 7, name: 'Alien: Earth', first_air_date: '2025-08-12' }] } });
+  const out = call(ctx, { code: CODE, action: 'tmdbSearch', q: 'Alien 1979' });
+  assert.ok(out.ok, out.error);
+  assert.deepStrictEqual(out.results.map(r => r.tmdbId), ['movie:348', 'movie:1', 'tv:7'], '1979 first, people dropped');
+  assert.strictEqual(out.results[0].poster, 'https://image.tmdb.org/t/p/w342/b.jpg');
+  const f = ctx.fetchLog[ctx.fetchLog.length - 1];
+  assert.match(f.url, /search\/multi\?.*query=Alien$/);
+  assert.strictEqual(f.opts.headers.Authorization, 'Bearer ' + long);
+  const ctx2 = env({ TMDB_TOKEN: 'abc123' });
+  ctx2.UrlFetchApp._handler = () => ({ code: 200, body: { results: [] } });
+  call(ctx2, { code: CODE, action: 'tmdbSearch', q: 'heat' });
+  assert.match(ctx2.fetchLog[0].url, /&api_key=abc123$/);
+  assert.ok(!ctx2.fetchLog[0].opts.headers.Authorization);
+  ctx2.UrlFetchApp._handler = () => ({ code: 401, body: {} });
+  assert.match(call(ctx2, { code: CODE, action: 'tmdbSearch', q: 'heat' }).error, /rejected the key/);
+});
+
+test('tmdbDetails maps director, studio, runtime, genres, poster; TV uses creators + seasons', () => {
+  const ctx = env({ TMDB_TOKEN: 'k' });
+  ctx.UrlFetchApp._handler = (url) => /\/movie\/348/.test(url)
+    ? { code: 200, body: { id: 348, title: 'Alien', release_date: '1979-05-25', runtime: 117, poster_path: '/p.jpg',
+        genres: [{ name: 'Horror' }, { name: 'Science Fiction' }], production_companies: [{ name: 'Brandywine Productions' }],
+        credits: { crew: [{ job: 'Producer', name: 'X' }, { job: 'Director', name: 'Ridley Scott' }], cast: [{ name: 'Sigourney Weaver' }] } } }
+    : { code: 200, body: { id: 7, name: 'Band of Brothers', first_air_date: '2001-09-09', number_of_seasons: 1, created_by: [{ name: 'Tom Hanks' }, { name: 'Steven Spielberg' }], credits: {} } };
+  const m = call(ctx, { code: CODE, action: 'tmdbDetails', tmdbId: 'movie:348' }).movie;
+  assert.strictEqual(m.artist, 'Ridley Scott'); assert.strictEqual(m.label, 'Brandywine Productions');
+  assert.strictEqual(m.runtime, '117 min'); assert.strictEqual(m.genres, 'Horror, Science Fiction');
+  assert.strictEqual(m.coverUrl, 'https://image.tmdb.org/t/p/w780/p.jpg'); assert.strictEqual(m.year, '1979'); assert.strictEqual(m.media, 'movie');
+  assert.match(ctx.fetchLog[0].url, /append_to_response=credits/);
+  const t = call(ctx, { code: CODE, action: 'tmdbDetails', tmdbId: 'tv:7' }).movie;
+  assert.strictEqual(t.artist, 'Tom Hanks, Steven Spielberg'); assert.strictEqual(t.runtime, '1 season');
+  assert.match(call(ctx, { code: CODE, action: 'tmdbDetails', tmdbId: '348; drop' }).error, /Missing TMDB id/);
+});
+
+test('upcLookup: product title → clean title, format, edition, TMDB matches', () => {
+  const ctx = env({ TMDB_TOKEN: 'k' });
+  ctx.UrlFetchApp._handler = (url) => /upcitemdb/.test(url)
+    ? { code: 200, body: { items: [{ title: 'The Batman (4K Ultra HD + Blu-ray + Digital) (Steelbook) [Best Buy Exclusive]', brand: 'Warner Bros.' }] } }
+    : { code: 200, body: { results: [{ media_type: 'movie', id: 414906, title: 'The Batman', release_date: '2022-03-01' }] } };
+  const out = call(ctx, { code: CODE, action: 'upcLookup', upc: '883929 799987' });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.title, 'The Batman');
+  assert.strictEqual(out.format, '4K UHD + Blu-ray');
+  assert.strictEqual(out.edition, 'Steelbook, Best Buy Exclusive');
+  assert.strictEqual(out.studio, 'Warner Bros.');
+  assert.strictEqual(out.results[0].tmdbId, 'movie:414906');
+  assert.match(ctx.fetchLog[0].url, /upc=883929799987$/);
+  assert.match(ctx.fetchLog[1].url, /query=The%20Batman(&|$)/);
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { items: [] } });
+  const none = call(ctx, { code: CODE, action: 'upcLookup', upc: '12345678' });
+  assert.ok(none.ok); assert.strictEqual(none.found, false);
+  ctx.UrlFetchApp._handler = () => ({ code: 429, body: {} });
+  assert.match(call(ctx, { code: CODE, action: 'upcLookup', upc: '12345678' }).error, /about 100/);
+  assert.match(call(ctx, { code: CODE, action: 'upcLookup', upc: '123' }).error, /too short/);
+});
+
+test('disc titles parse the common retail formats', () => {
+  const ctx = env();
+  const p = t => JSON.parse(JSON.stringify(vm.runInContext('parseDiscTitle_(' + JSON.stringify(t) + ')', ctx)));
+  assert.deepStrictEqual(p('Jaws [Blu-ray]'), { title: 'Jaws', format: 'Blu-ray', edition: '' });
+  assert.strictEqual(p('Avatar 3D Blu-ray').format, '3D Blu-ray');
+  assert.strictEqual(p('Alien - 4K UHD Steelbook').title, 'Alien');
+  assert.strictEqual(p('Alien - 4K UHD Steelbook').edition, 'Steelbook');
+  assert.strictEqual(p('Seven Samurai (The Criterion Collection) [Blu-ray]').title, 'Seven Samurai');
+  assert.strictEqual(p('Gladiator DVD Widescreen').title, 'Gladiator');
+});
+
+test('refreshValue also stores Discogs have/want (rarity); clients may send them on add', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 't' }), 'Mat');
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { id: 5, title: 'X', lowest_price: 80, community: { have: 112, want: 950 } } });
+  const id = addRec(ctx, 'Mat', { artist: 'A', title: 'X', discogsId: '5' }).record.id;
+  const out = call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.record.have, 112); assert.strictEqual(out.record.want, 950); assert.strictEqual(out.record.estValue, 80);
+  const listed = call(ctx, { code: CODE, action: 'list' }).records.find(r => r.id === id);
+  assert.strictEqual(listed.have, 112);
+  const added = addRec(ctx, 'Mat', { artist: 'B', title: 'Y', have: '40', want: 'lots' });
+  assert.match(added.error, /"want" must be a number/);
+  assert.strictEqual(addRec(ctx, 'Mat', { artist: 'B', title: 'Y', have: '40', want: '7' }).record.have, 40);
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
