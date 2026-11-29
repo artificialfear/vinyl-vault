@@ -305,7 +305,7 @@ function coverPicker(initialUrl, aspect) {
 
   function refresh() {
     clear(preview);
-    preview.appendChild(coverEl(url));
+    preview.appendChild(coverEl(url, 'sm'));
     var has = url || src;
     camBtn.textContent = has ? '📷 Retake photo' : '📷 Take photo';
     pickBtn.textContent = hasCamera ? (has ? '🖼 Choose another' : '🖼 Choose photo') : (has ? '📷 Replace photo' : '📷 Add photo');

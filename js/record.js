@@ -36,7 +36,7 @@ function findRec(id) { return state.records.filter(function (r) { return r.id ==
 
 /** The cover in a record's details: tap it to see it full screen. */
 function zoomableCover(r) {
-  var c = coverEl(r.coverUrl);
+  var c = coverEl(r.coverUrl, 'full');
   var img = c.querySelector('img');
   if (!img) return c;
   c.classList.add('zoomable');

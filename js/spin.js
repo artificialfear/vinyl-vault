@@ -311,7 +311,7 @@ function renderOverlap() {
     var row = h('div', { class: 'ov-strip' });
     if (!recs.length) row.appendChild(h('div', { class: 'small muted', text: 'Nothing here.' }));
     sortRecords(recs, 'artist').forEach(function (r) {
-      var b = h('button', { type: 'button', class: 'ov-item' + (mediaOf(r) === 'movie' ? ' poster' : ''), title: r.title + ' · ' + r.artist }, coverEl(r.coverUrl), h('span', { class: 'ov-t', text: r.title }), h('span', { class: 'ov-a', text: r.artist }));
+      var b = h('button', { type: 'button', class: 'ov-item' + (mediaOf(r) === 'movie' ? ' poster' : ''), title: r.title + ' · ' + r.artist }, coverEl(r.coverUrl, 'sm'), h('span', { class: 'ov-t', text: r.title }), h('span', { class: 'ov-a', text: r.artist }));
       b.addEventListener('click', function () { openDetail(r.id); });
       row.appendChild(b);
     });

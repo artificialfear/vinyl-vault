@@ -131,7 +131,7 @@ var npTimer = null;
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
 function coverStyle(url) {
-  var u = safeUrl(url);
+  var u = imgUrl(url, 'sm');
   return u ? 'background-image:url("' + u.replace(/["\\\n\r]/g, encodeURIComponent) + '")' : '';
 }
 

@@ -251,7 +251,7 @@ function gridView(list, opts) {
 }
 
 function smallTile(r, showOwner, sort) {
-  var b = h('button', { type: 'button', class: 'tile', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist, onclick: function () { openDetail(r.id); } }, coverEl(r.coverUrl));
+  var b = h('button', { type: 'button', class: 'tile', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist, onclick: function () { openDetail(r.id); } }, coverEl(r.coverUrl, 'sm'));
   var fig = sortFigure(r, sort);
   if (fig && sort === 'value') { fig.className = 'tile-fig'; b.appendChild(fig); }
   if (isRare(r)) b.appendChild(h('span', { class: 'tile-rare', 'aria-hidden': 'true', text: '💎' }));
@@ -263,7 +263,7 @@ function listRow(r, showOwner, sort) {
   var fig = sort === 'value' && r.estValue !== '' && r.estValue !== undefined ? money(r.estValue) : (sort === 'rare' && Number(r.have) ? Number(r.have).toLocaleString() + ' own' : '');
   var bits = [fig, isRare(r) ? '💎' : '', r.year, mediaOf(r) === 'movie' ? r.format : r.mediaGrade, !showOwner ? r.shelf : ''].filter(Boolean).join(' · ');
   return h('button', { type: 'button', class: 'list-row', onclick: function () { openDetail(r.id); } },
-    h('span', { class: 'list-thumb' }, coverEl(r.coverUrl)),
+    h('span', { class: 'list-thumb' }, coverEl(r.coverUrl, 'xs')),
     h('span', { class: 'list-text' }, h('span', { class: 'list-t', text: r.title }), h('span', { class: 'list-a', text: r.artist })),
     h('span', { class: 'list-side' },
       showOwner ? h('span', { class: 'tag owner', style: 'background:' + cssColor(memberColor(r.owner)), text: r.owner }) : null,
@@ -615,7 +615,7 @@ function timelineView(list, opts) {
   function row(label, recs) {
     var covers = h('div', { class: 'tl-covers' });
     recs.forEach(function (r) {
-      var b = h('button', { type: 'button', class: 'tl-cover', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl));
+      var b = h('button', { type: 'button', class: 'tl-cover', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl, 'sm'));
       if (opts.showOwner) b.appendChild(h('span', { class: 'wall-owner', style: 'background:' + cssColor(memberColor(r.owner)), text: initials(r.owner) }));
       b.addEventListener('click', function () { openDetail(r.id); });
       covers.appendChild(b);
@@ -646,11 +646,27 @@ function uniqueShelves(list) {
   return Object.keys(seen).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
 }
 
-function coverEl(url) {
+/**
+ * Pick a lighter copy of a cover for where it's shown (1.13.0). TMDB posters and our Drive photos take a size in
+ * the URL; Discogs URLs are signed, so they stay as they are (~600px).
+ *   xs: list/timeline/review thumbs   sm: Small tiles, previews   md: cards, Crate, Flow (default)   full: details + zoom
+ */
+var IMG_SIZES = { xs: ['w154', 'w200'], sm: ['w342', 'w400'], md: ['w500', 'w600'] };
+function imgUrl(url, size) {
   var u = safeUrl(url);
+  var z = IMG_SIZES[size || 'md'];
+  if (!u || !z) return u;
+  if (/^https:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\//.test(u)) return u.replace(/\/t\/p\/(w\d+|original)\//, '/t/p/' + z[0] + '/');
+  if (/^https:\/\/drive\.google\.com\/thumbnail\?/.test(u)) return /[?&]sz=w\d+/.test(u) ? u.replace(/([?&]sz=)w\d+/, '$1' + z[1]) : u + '&sz=' + z[1];
+  return u;
+}
+
+function coverEl(url, size) {
+  var u = imgUrl(url, size);
   var c = h('div', { class: 'cover' });
   if (u) {
-    var img = h('img', { src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    var img = h('img', { src: u, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+    img.setAttribute('data-full', safeUrl(url));
     img.addEventListener('error', function () { clear(c); c.appendChild(h('div', { class: 'placeholder' })); });
     c.appendChild(img);
   } else {

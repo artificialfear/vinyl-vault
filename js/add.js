@@ -823,7 +823,7 @@ function renderReview(rows, opts) {
     }
     list.appendChild(h('div', { class: 'review-row' + (row.include ? '' : ' off') },
       h('label', { class: 'review-check' }, cb),
-      h('div', { class: 'review-cover' + (movie ? ' poster' : '') }, coverEl(cover)),
+      h('div', { class: 'review-cover' + (movie ? ' poster' : '') }, coverEl(cover, 'xs')),
       h('div', { class: 'review-main' },
         h('div', { class: 'r-title', text: rec.title }),
         h('div', { class: 'r-sub', text: movie ? detail : rec.artist + (detail ? ' · ' + detail : '') }),

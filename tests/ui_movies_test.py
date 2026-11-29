@@ -30,7 +30,7 @@ def seed():
         mv('Dune: Part Two', '2024', artist='Denis Villeneuve', format='Blu-ray', genres='Science Fiction, Adventure', runtime='167 min'),
         mv('Seven Samurai', '1954', artist='Akira Kurosawa', format='Blu-ray', variant='Criterion', genres='Action, Drama'),
         mv('Gladiator', '2000', artist='Ridley Scott', format='DVD', genres='Action, Drama'),
-        mv('Heat', '1995', artist='Michael Mann', format='4K UHD', variant='Steelbook', genres='Crime, Drama'),
+        mv('Heat', '1995', artist='Michael Mann', format='4K UHD', variant='Steelbook', genres='Crime, Drama', coverUrl='https://image.tmdb.org/t/p/w780/heat.jpg'),
     ]
 
 
@@ -96,6 +96,7 @@ def main():
         page.route('**/config.js*', lambda r: r.fulfill(content_type='application/javascript', body="window.VV_CONFIG={API_URL:'%s'};" % API))
         page.route(API, lambda r: r.fulfill(content_type='application/json', body=json.dumps(handle(json.loads(r.request.post_data)))))
         page.route('https://img.test/**', lambda r: r.fulfill(content_type='image/svg+xml', body=base.cover_svg(r.request.url)))
+        page.route('https://image.tmdb.org/**', lambda r: r.fulfill(content_type='image/svg+xml', body=base.cover_svg(r.request.url)))
         page.goto(url)
         page.wait_for_selector('.media-switch')
 
@@ -118,6 +119,14 @@ def main():
         page.reload(); page.wait_for_selector('.card')
         check(page.locator('.media-btn.active').inner_text().strip().startswith('🎬'), 'Movies stays selected after a reload')
 
+        print('image sizes')
+        cases = page.evaluate('''[imgUrl('https://image.tmdb.org/t/p/w780/a.jpg', 'xs'), imgUrl('https://image.tmdb.org/t/p/w780/a.jpg'), imgUrl('https://image.tmdb.org/t/p/w780/a.jpg', 'full'),
+          imgUrl('https://drive.google.com/thumbnail?id=F1&sz=w1000', 'sm'), imgUrl('https://i.discogs.com/sig/rs:fit/w:600/x.jpg', 'xs'), imgUrl('http://insecure/x.jpg', 'md')]''')
+        check(cases == ['https://image.tmdb.org/t/p/w154/a.jpg', 'https://image.tmdb.org/t/p/w500/a.jpg', 'https://image.tmdb.org/t/p/w780/a.jpg',
+                        'https://drive.google.com/thumbnail?id=F1&sz=w400', 'https://i.discogs.com/sig/rs:fit/w:600/x.jpg', ''], 'imgUrl: TMDB/Drive sizes, Discogs untouched, http refused (%s)' % cases)
+        src = page.locator('.card:has-text("Heat") img').get_attribute('src')
+        check(src == 'https://image.tmdb.org/t/p/w500/heat.jpg', 'cards load the medium poster, not the 780px one (%s)' % src)
+
         print('sorts and views')
         page.click('.filter-btn')
         opts = page.locator('dialog select[aria-label=Sort] option').all_inner_texts()
@@ -134,7 +143,12 @@ def main():
         check(page.locator('.spine-steel').count() == 2 and page.locator('.spine-4k').count() == 1 and page.locator('.spine-bd').count() == 2,
               'spines look like cases: steelbooks metallic, 4K black, Blu-ray blue')
         page.screenshot(path=os.path.join(SHOTS, '03-spines.png'))
+        page.click('.density-btn[title="List"]'); page.wait_for_selector('.list-row')
+        check(page.locator('.list-row:has-text("Heat") img').get_attribute('src').endswith('/w154/heat.jpg'), 'list thumbnails load the tiny poster')
         page.click('.density-btn[title="Big"]')
+        page.click('.card:has-text("Heat")'); page.wait_for_selector('dialog[open] .detail img')
+        check(page.locator('dialog .detail img').get_attribute('src').endswith('/w780/heat.jpg'), 'details load the full-size poster (for zoom)')
+        page.click('dialog [aria-label=Close]')
 
         print('details + watch')
         page.click('.card:has-text("The Batman")')
