@@ -399,3 +399,12 @@ html[data-theme="synthwave"] { background: #0d0221; }
 [data-theme="synthwave"] .tl-bar-fill { background: linear-gradient(180deg, var(--accent-3), var(--accent)); box-shadow: 0 0 10px rgba(255,42,109,.6); }
 [data-theme="synthwave"] .wax-big { font-family: "Righteous", sans-serif; text-shadow: 0 0 14px var(--accent); }
 [data-theme="synthwave"] .venn-mid { box-shadow: 0 0 18px rgba(255,42,109,.6); }
+
+/* Shelf plank colour for the Spines view */
+[data-theme="synthwave"] .shelf { --shelf: #ff2a6d; }
+[data-theme="synthwave"] .spine { box-shadow: inset -1px 0 0 rgba(0,0,0,.4), 0 0 8px hsl(var(--hue) 90% 60% / .35); }
+[data-theme="vhs"] .shelf { --shelf: #1d1d1d; }
+[data-theme="hifi"] .shelf { --shelf: #3b2412; }
+[data-theme="mixtape"] .shelf { --shelf: #c9b48a; }
+[data-theme="hifi"] .density-btn { color: #17191c; background: linear-gradient(180deg, #eceef0, #c7cacd); border-color: #7c8086; }
+[data-theme="hifi"] .density-btn.active { color: #17191c; background: #ffb000; border-color: #b37b00; }

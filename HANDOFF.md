@@ -67,6 +67,12 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - Crate Flip: attachNav/click/focus moved from .flip-bin to .flip-grab, a strip the width of the sleeves (+20px, touch-action pan-x). The bin itself is touch-action pan-y, so the margins scroll the page.
   - Flow: own pointer drag (attachNav gets opts.noSwipe; wheel/keys still from attachNav). pos is fractional while dragging; place() interpolates x/z/rotateY smoothly between the centre and side poses. Release: speed over the last 100ms (0 on pointercancel) → fling up to ±12 covers. Native image drag blocked (dragstart preventDefault, img -webkit-user-drag:none), since it was firing pointercancel. Transition .3s; -webkit-box-reflect only on .near (|d|<2.5); window ±7.
   - Timeline: .tl-decade-head small uses --font-ui (Monoton's space is nearly zero-width).
+- Grid sizes (1.10.0, Mat 2026-11-29 picked: size steps + pinch, A–Z rail, spines; not "fold by artist"):
+  - renderCollection's grid branch is gridView(list, opts). opts.sort is passed from My Crate (M.sort) and Family (state.family.sort). DENSITIES big/small/list/spines, stored per device in vv.density (default big). Each item has data-id. setDensity() re-renders and scrolls the first visible record back to the top.
+  - Pinch: two touch pointers on .grid-view (touch-action pan-y); ratio <0.72 = one step denser, >1.38 = one step bigger, once per gesture. ctrl+wheel = trackpad pinch.
+  - Spines: deterministic hue/width/height from a hash of id+title+artist; shelf planks are a repeating background (150px row + 12px plank = row-gap 12). Text is writing-mode vertical-rl.
+  - Rail: only for Artist (letters #, A–Z) or Year (decades) sorts with ≥12 records; position:fixed, its top follows the list's top on scroll (never over the stats/toolbar) and freezes while dragging. Jump measures from the record, not the sticky .list-head. .rec-list uses overflow: clip (hidden broke sticky headers).
+  - Tests: tests/ui_density_test.py (120-record crate, pinch via CDP touch events, rail tap/drag/empty letter, anchor on resize, year/added sorts, desktop, Family, theme screenshots).
 - `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
 
 ## Security notes
@@ -82,4 +88,4 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 ## Open items
 - [x] Repo, Pages, Sheet + script, web app deployed (Execute as mathew.t.graham@gmail.com, Anyone). Deployment description "Vinyl Vault 1.0.0". Future code updates: Manage deployments > edit > New version, never New deployment.
 - [x] Backend 1.5.0 deployed 2026-11-29 as Version 5 of the existing deployment ("Vinyl Vault 1.5.0 backend (cover photo uploads)"). Live code matched 1.4.0 in the repo before replacing. Drive consent was still missing (granular OAuth only asks when Drive is used); 1.5.1 deployed as Version 6, authorizeDrive run from the editor after Mat granted Drive access: "Drive access OK", covers folder created.
-- [ ] Ideas not built yet: wishlists, play-history view per record, family "what's spinning" feed.
+- [ ] Ideas not built yet: fold by artist (offered 2026-11-29, not picked), wishlists, play-history view per record, family "what's spinning" feed.

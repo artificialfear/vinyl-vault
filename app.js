@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.9.2';
+  var APP_VERSION = '1.10.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -393,7 +393,7 @@
 
     var list = filteredMine();
     if (!list.length) { wrap.appendChild(h('div', { class: 'empty', text: 'No records match those filters.' })); return wrap; }
-    wrap.appendChild(renderCollection(list, M.view || 'grid', { key: 'mine', showOwner: false }));
+    wrap.appendChild(renderCollection(list, M.view || 'grid', { key: 'mine', showOwner: false, sort: M.sort }));
     return wrap;
   }
 
@@ -448,9 +448,201 @@
     if (view === 'crate') return crateFlipView(list, opts);
     if (view === 'flow') return coverflowView(list, opts);
     if (view === 'timeline') return timelineView(list, opts);
-    var g = h('div', { class: 'grid' });
-    list.forEach(function (r) { g.appendChild(card(r, opts.showOwner)); });
-    return g;
+    return gridView(list, opts);
+  }
+
+  /* ---------------- Grid: four sizes, pinch to switch, A–Z jump rail (1.10.0) ---------------- */
+
+  var DENSITIES = [
+    { id: 'big', label: 'Big', icon: '▢' },
+    { id: 'small', label: 'Small', icon: '▦' },
+    { id: 'list', label: 'List', icon: '☰' },
+    { id: 'spines', label: 'Spines', icon: '┃┃' }
+  ];
+  function densityIndex(id) { var i = DENSITIES.map(function (d) { return d.id; }).indexOf(id); return i < 0 ? 0 : i; }
+
+  /** Which jump group a record falls in for the current sort: first letter for Artist A–Z, decade for Year.
+   *  Other sorts (recent, most played, value) have no useful groups, so the rail hides. */
+  function jumpKey(r, sort) {
+    if (sort === 'year') { var y = recYear(r); return y ? "'" + String(Math.floor(y / 10) * 10).slice(2) : '?'; }
+    var c = sortKeyArtist(r.artist).charAt(0).toUpperCase();
+    return /[A-Z]/.test(c) ? c : '#';
+  }
+
+  /** Change size, keeping the record that's at the top of the screen in view. */
+  function setDensity(id) {
+    if (id === store.get('density', 'big')) return;
+    var anchor = null, top = 130;
+    var items = document.querySelectorAll('#app [data-id]');
+    for (var i = 0; i < items.length; i++) { var b = items[i].getBoundingClientRect(); if (b.bottom > top + 8) { anchor = items[i].getAttribute('data-id'); break; } }
+    var atTop = window.scrollY < 40;
+    store.set('density', id);
+    render();
+    if (anchor && !atTop) requestAnimationFrame(function () {
+      var el = document.querySelector('#app [data-id="' + (window.CSS && CSS.escape ? CSS.escape(anchor) : anchor) + '"]');
+      if (el) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - top));
+    });
+  }
+
+  function gridView(list, opts) {
+    var density = DENSITIES[densityIndex(store.get('density', 'big'))].id;
+    var sort = opts.sort || 'artist';
+    var showRail = (sort === 'artist' || sort === 'year') && list.length >= 12;
+
+    var bar = h('div', { class: 'density', role: 'radiogroup', 'aria-label': 'Record size' });
+    DENSITIES.forEach(function (d) {
+      bar.appendChild(h('button', { type: 'button', role: 'radio', class: 'density-btn' + (d.id === density ? ' active' : ''), 'aria-checked': d.id === density ? 'true' : 'false',
+        title: d.label, onclick: function () { setDensity(d.id); } },
+        h('span', { class: 'di', 'aria-hidden': 'true', text: d.icon }), h('span', { class: 'dl', text: d.label })));
+    });
+
+    var body, groups = {}, order = [];
+    function mark(el, r) {
+      el.setAttribute('data-id', r.id);
+      if (!showRail) return el;
+      var k = jumpKey(r, sort);
+      if (!groups[k]) { groups[k] = el; order.push(k); el.classList.add('jump-target'); }
+      return el;
+    }
+
+    if (density === 'spines') {
+      body = h('div', { class: 'shelf' });
+      list.forEach(function (r) { body.appendChild(mark(spine(r, opts.showOwner), r)); });
+    } else if (density === 'list') {
+      body = h('div', { class: 'rec-list' });
+      var last = null;
+      list.forEach(function (r) {
+        if (showRail) {
+          var k = jumpKey(r, sort);
+          if (k !== last) { body.appendChild(h('div', { class: 'list-head', text: k === '#' ? '#' : (sort === 'year' && k !== '?' ? k + 's' : k) })); last = k; }
+        }
+        body.appendChild(mark(listRow(r, opts.showOwner), r));
+      });
+    } else {
+      body = h('div', { class: 'grid' + (density === 'small' ? ' grid-small' : '') });
+      list.forEach(function (r) { body.appendChild(mark(density === 'small' ? smallTile(r, opts.showOwner) : card(r, opts.showOwner), r)); });
+    }
+
+    var wrap = h('div', { class: 'grid-view density-' + density }, bar, body);
+    attachPinch(wrap, density);
+    if (showRail && order.length > 1) {
+      // The rail starts where the records start, so it never covers the stats or toolbar above them.
+      var railEl = jumpRail(groups, order, sort);
+      wrap.appendChild(railEl);
+      var place = function () {
+        if (!wrap.isConnected) { window.removeEventListener('scroll', place); window.removeEventListener('resize', place); return; }
+        if (railEl.firstChild.classList.contains('active')) return;   // hold still under the thumb while dragging
+        var top = Math.max(136, Math.round(body.getBoundingClientRect().top));
+        railEl.style.setProperty('--rail-top', top + 'px');
+        railEl.firstChild.style.setProperty('--rail-top', top + 'px');
+        railEl.classList.toggle('off', top > innerHeight - 160);
+      };
+      window.addEventListener('scroll', place, { passive: true });
+      window.addEventListener('resize', place);
+      requestAnimationFrame(place);
+    }
+    return wrap;
+  }
+
+  function smallTile(r, showOwner) {
+    var b = h('button', { type: 'button', class: 'tile', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist, onclick: function () { openDetail(r.id); } }, coverEl(r.coverUrl));
+    if (showOwner) b.appendChild(h('span', { class: 'wall-owner', style: 'background:' + cssColor(memberColor(r.owner)), text: initials(r.owner) }));
+    return b;
+  }
+
+  function listRow(r, showOwner) {
+    var bits = [r.year, r.mediaGrade, !showOwner ? r.shelf : ''].filter(Boolean).join(' · ');
+    return h('button', { type: 'button', class: 'list-row', onclick: function () { openDetail(r.id); } },
+      h('span', { class: 'list-thumb' }, coverEl(r.coverUrl)),
+      h('span', { class: 'list-text' }, h('span', { class: 'list-t', text: r.title }), h('span', { class: 'list-a', text: r.artist })),
+      h('span', { class: 'list-side' },
+        showOwner ? h('span', { class: 'tag owner', style: 'background:' + cssColor(memberColor(r.owner)), text: r.owner }) : null,
+        bits ? h('span', { class: 'small muted', text: bits }) : null));
+  }
+
+  /** A record spine: sideways title/artist, a colour and thickness that stay the same for each record. */
+  function spine(r, showOwner) {
+    var hsh = 0, key = String(r.id || '') + r.title + r.artist;
+    for (var i = 0; i < key.length; i++) hsh = (hsh * 31 + key.charCodeAt(i)) >>> 0;
+    var hue = hsh % 360, w = 29 + (hsh >> 9) % 10, ht = 88 + (hsh >> 13) % 13;   // width px, height %
+    var sp = h('button', { type: 'button', class: 'spine', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist,
+      style: '--hue:' + hue + ';--w:' + w + 'px;--h:' + ht + '%', onclick: function () { openDetail(r.id); } },
+      h('span', { class: 'spine-text' }, h('span', { class: 'spine-t', text: r.title }), h('span', { class: 'spine-a', text: r.artist })));
+    if (showOwner) sp.appendChild(h('span', { class: 'spine-owner', style: 'background:' + cssColor(memberColor(r.owner)), 'aria-hidden': 'true' }));
+    return h('div', { class: 'spine-slot' }, sp);
+  }
+
+  /** Pinch in to fit more records, pinch out to make them bigger (two fingers, or a trackpad pinch). */
+  function attachPinch(el, density) {
+    var pts = {}, base = 0, done = false;
+    function dist() { var k = Object.keys(pts); if (k.length < 2) return 0; var a = pts[k[0]], b = pts[k[1]]; return Math.hypot(a.x - b.x, a.y - b.y); }
+    function step(dir) {
+      var i = clamp(densityIndex(density) + dir, 0, DENSITIES.length - 1);
+      if (DENSITIES[i].id !== density) { done = true; setDensity(DENSITIES[i].id); }
+    }
+    el.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'touch') return; pts[e.pointerId] = { x: e.clientX, y: e.clientY }; if (Object.keys(pts).length === 2) { base = dist(); done = false; } });
+    el.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (done || Object.keys(pts).length !== 2 || !base) return;
+      var ratio = dist() / base;
+      if (ratio < 0.72) step(1); else if (ratio > 1.38) step(-1);
+    });
+    function up(e) { delete pts[e.pointerId]; if (Object.keys(pts).length < 2) base = 0; }
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    var lastWheel = 0;
+    el.addEventListener('wheel', function (e) {
+      if (!e.ctrlKey) return;            // trackpad pinch arrives as ctrl+wheel
+      e.preventDefault();
+      var now = Date.now(); if (now - lastWheel < 450 || Math.abs(e.deltaY) < 3) return;
+      lastWheel = now; step(e.deltaY > 0 ? 1 : -1);
+    }, { passive: false });
+  }
+
+  /** The A–Z strip on the right edge: drag a thumb down it to jump. */
+  function jumpRail(groups, order, sort) {
+    var labels = sort === 'year' ? order.slice() : ['#'].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''));
+    var bubble = h('div', { class: 'rail-bubble', 'aria-hidden': 'true' });
+    var rail = h('div', { class: 'jump-rail' + (sort === 'year' ? ' years' : ''), role: 'navigation', 'aria-label': sort === 'year' ? 'Jump to decade' : 'Jump to letter' });
+    var btns = labels.map(function (l) {
+      var has = !!groups[l];
+      var b = h('button', { type: 'button', class: 'rail-l' + (has ? '' : ' empty'), text: l, 'aria-label': has ? 'Jump to ' + l : l + ' (none)', tabindex: has ? '0' : '-1',
+        onclick: function () { jump(l, false); } });
+      rail.appendChild(b);
+      return b;
+    });
+    var lastJump = null;
+    function jump(l, dragging) {
+      // Letters with no records jump to the next one that has some (or the last one).
+      var i = labels.indexOf(l), target = null;
+      for (var j = i; j < labels.length && !target; j++) if (groups[labels[j]]) target = labels[j];
+      for (var j2 = i; j2 >= 0 && !target; j2--) if (groups[labels[j2]]) target = labels[j2];
+      if (!target) return;
+      bubble.textContent = l;
+      if (target === lastJump && dragging) return;
+      lastJump = target;
+      // Measure from the record itself (a sticky letter header reports where it's stuck, not where it sits).
+      var el = groups[target], prev = el.previousElementSibling;
+      var headH = prev && prev.classList.contains('list-head') ? prev.offsetHeight : 0;
+      window.scrollTo({ top: Math.max(0, window.scrollY + el.getBoundingClientRect().top - 130 - headH), behavior: dragging || reducedMotion() ? 'auto' : 'smooth' });
+      if (navigator.vibrate && dragging) try { navigator.vibrate(4); } catch (e) { /* ignore */ }
+    }
+    function labelAt(y) {
+      for (var i = 0; i < btns.length; i++) { var b = btns[i].getBoundingClientRect(); if (y <= b.bottom) return labels[i]; }
+      return labels[labels.length - 1];
+    }
+    var active = false;
+    rail.addEventListener('pointerdown', function (e) {
+      active = true; lastJump = null; rail.classList.add('active');
+      try { rail.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      jump(labelAt(e.clientY), true); e.preventDefault();
+    });
+    rail.addEventListener('pointermove', function (e) { if (active) jump(labelAt(e.clientY), true); });
+    function end() { active = false; rail.classList.remove('active'); window.dispatchEvent(new Event('scroll')); }
+    rail.addEventListener('pointerup', end); rail.addEventListener('pointercancel', end);
+    rail.addEventListener('click', function (e) { e.preventDefault(); }, true);   // pointer handling already jumped
+    rail.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.classList.contains('rail-l')) jump(e.target.textContent, false); });
+    return h('div', { class: 'rail-wrap' }, rail, bubble);
   }
 
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
@@ -801,7 +993,7 @@
           state.family.q ? 'No one in the family owns a record matching “' + state.family.q + '”.' : 'This crate is empty.'));
         return;
       }
-      grid.appendChild(renderCollection(sortRecords(list, state.family.sort), state.family.view || 'grid', { key: 'family:' + (state.family.member || 'all'), showOwner: !state.family.member }));
+      grid.appendChild(renderCollection(sortRecords(list, state.family.sort), state.family.view || 'grid', { key: 'family:' + (state.family.member || 'all'), showOwner: !state.family.member, sort: state.family.sort }));
     }
 
     wrap.appendChild(h('div', { class: 'toolbar' },

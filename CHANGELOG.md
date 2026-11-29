@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.0 — 2026-11-29
+- Grid view has four sizes, picked with the buttons above the records:
+  - Big: today's cards.
+  - Small: covers only, about 5 per row on a phone.
+  - List: one line per record with a tiny cover, title, artist and year.
+  - Spines: records standing on shelves with the title running sideways, 40+ on screen. Tap a spine to open it.
+- Pinch in on the records to fit more, pinch out to make them bigger. Trackpad pinch works on a computer.
+- Your size choice is remembered on each device. Switching size keeps your place.
+- A–Z rail down the right edge when sorted by Artist: tap a letter or slide your thumb down it to jump (a big letter shows while you slide). Sorted by Year, it jumps by decade. Letters with no records are dimmed and jump to the next one that has some.
+- Works in Family too. Spines there show a coloured dot for whose record it is.
+
 ## 1.9.2 — 2026-11-29
 - Timeline: decade counts read "1 record" with a proper space (the Synthwave heading font squeezed the space out).
 - Flow: covers now follow your finger as you swipe and glide to a stop. A quick flick skips a few records, and a slow drag lands exactly where you let go. Animations are shorter and lighter on phones.
