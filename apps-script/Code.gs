@@ -15,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.5.0';
+var VV_VERSION = '1.5.1';
 
 var SHEETS = {
   records: {
@@ -309,6 +309,16 @@ function coversFolder_() {
   var folder = DriveApp.createFolder('Vinyl Vault Covers');
   props.setProperty('COVERS_FOLDER_ID', folder.getId());
   return folder;
+}
+
+/**
+ * Run once from the editor (pick authorizeDrive > Run) to grant Drive access and create the covers folder.
+ * Google only asks for Drive permission when Drive is actually used, so running setup() alone doesn't prompt.
+ */
+function authorizeDrive() {
+  var folder = coversFolder_();
+  Logger.log('Drive access OK. Covers folder: ' + folder.getUrl());
+  return folder.getName();
 }
 
 /** Save a cover photo (already resized/cropped on the phone) and return a URL any viewer can load. */

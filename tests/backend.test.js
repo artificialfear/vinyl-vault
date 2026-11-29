@@ -78,7 +78,7 @@ function makeEnv(props) {
         _folders: folders, _files: files,
         createFolder(name) {
           const id = 'folder' + (++n);
-          const folder = folders[id] = { name, trashed: false, getId: () => id, isTrashed: () => folder.trashed,
+          const folder = folders[id] = { name, trashed: false, getId: () => id, getName: () => name, getUrl: () => 'https://drive.google.com/drive/folders/' + id, isTrashed: () => folder.trashed,
             createFile(blob) {
               const fid = 'file' + (++n);
               const file = files[fid] = { blob, sharing: null, trashed: false, parent: folder, getId: () => fid,
@@ -494,6 +494,13 @@ test('uploadCover rejects bad input', () => {
   assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/jpeg', data: 'not base64!!' }).error, /could not be read/);
   assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/jpeg', data: 'A'.repeat(2200000) }).error, /too big/);
   assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Stranger', mime: 'image/jpeg', data: PNG_1PX }).error, /Pick your name/);
+});
+
+test('authorizeDrive creates (and then reuses) the covers folder', () => {
+  const ctx = env(); ctx.Logger = { log() {} };
+  const a = ctx.authorizeDrive(), b = ctx.authorizeDrive();
+  assert.strictEqual(a, 'Vinyl Vault Covers');
+  assert.strictEqual(a, b);
 });
 
 test('replacing or deleting trashes the old uploaded photo, never other files', () => {
