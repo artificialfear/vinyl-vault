@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1 — 2026-11-29
+- On phones, the cover section now has two buttons: 📷 Take photo opens the camera straight away, and 🖼 Choose photo opens your photo library.
+- "Add cover photo" on a record without a cover now opens the camera directly on phones.
+
 ## 1.9.0 — 2026-11-29
 - Cover photos now crop themselves. Snap a picture of a record lying on a table and the app finds the sleeve's four corners, straightens it (even if you shot it at an angle) and crops it to a square.
 - Drag any of the four corner dots to fix the crop; a magnifier shows exactly where the corner sits. Buttons to rotate, re-run auto-detect or use the whole photo.

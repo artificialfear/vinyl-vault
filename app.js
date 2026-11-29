@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.9.0';
+  var APP_VERSION = '1.9.1';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -2202,7 +2202,10 @@
     var url = initialUrl || '';
     var src = null, srcData = null, quad = null, removed = false, enhanceOn = store.get('enhance', true), detected = false;
     var preview = h('div', { class: 'cover-edit-preview' });
+    // Two inputs: one with capture opens the camera directly on phones; the other opens the photo library/files.
     var file = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', 'aria-label': 'Choose a cover photo' });
+    var cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden cam-input', 'aria-label': 'Take a cover photo' });
+    var hasCamera = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
     var stage = h('canvas', { class: 'corner-stage', 'aria-label': 'Photo. Drag the four corner handles onto the corners of the record cover.' });
     var out = h('canvas', { class: 'corner-preview', width: '240', height: '240', 'aria-label': 'Preview of the straightened cover' });
     var status = h('div', { class: 'small corner-status', 'aria-live': 'polite' });
@@ -2221,16 +2224,20 @@
           h('button', { class: 'btn small', type: 'button', text: '⤢ Whole photo', onclick: function () { quad = fullQuad(1); setStatus('Using the whole photo. Drag the corners to trim.'); schedule(); } }),
           h('button', { class: 'btn small ghost', type: 'button', text: 'Cancel photo', onclick: function () { src = srcData = quad = null; editor.hidden = true; refresh(); } }))),
       h('p', { class: 'small muted', style: 'margin:2px 0 0', text: 'Tip: lay the record on a plain surface and tilt it away from lights to avoid glare. The photo is saved when you save the record.' }));
+    var camBtn = h('button', { class: 'btn small', type: 'button', onclick: function () { cam.click(); } });
+    camBtn.hidden = !hasCamera;
     var pickBtn = h('button', { class: 'btn small', type: 'button', onclick: function () { file.click(); } });
     var removeBtn = h('button', { class: 'btn small ghost danger', type: 'button', text: 'Remove cover', onclick: function () { url = ''; removed = true; src = srcData = quad = null; editor.hidden = true; refresh(); } });
     var el = h('div', { class: 'cover-edit' },
-      h('div', { class: 'cover-edit-row' }, preview, h('div', { class: 'cover-edit-actions' }, pickBtn, removeBtn, file)),
+      h('div', { class: 'cover-edit-row' }, preview, h('div', { class: 'cover-edit-actions' }, camBtn, pickBtn, removeBtn, file, cam)),
       editor);
 
     function refresh() {
       clear(preview);
       preview.appendChild(coverEl(url));
-      pickBtn.textContent = url || src ? '📷 Replace photo' : '📷 Add photo';
+      var has = url || src;
+      camBtn.textContent = has ? '📷 Retake photo' : '📷 Take photo';
+      pickBtn.textContent = hasCamera ? (has ? '🖼 Choose another' : '🖼 Choose photo') : (has ? '📷 Replace photo' : '📷 Add photo');
       removeBtn.hidden = !url || !!src;
       preview.hidden = !!src;
     }
@@ -2319,9 +2326,9 @@
     stage.addEventListener('pointercancel', endDrag);
     window.addEventListener('resize', schedule);
 
-    file.addEventListener('change', function () {
-      var f = file.files && file.files[0];
-      file.value = '';
+    function onPicked(input) {
+      var f = input.files && input.files[0];
+      input.value = '';
       if (!f) return;
       if (!/^image\//.test(f.type || 'image/')) { toast('That file isn’t a photo.', true); return; }
       var objUrl = URL.createObjectURL(f);
@@ -2342,7 +2349,9 @@
       };
       im.onerror = function () { URL.revokeObjectURL(objUrl); toast('Couldn’t open that photo. Try a JPEG or PNG (or take a new one).', true); };
       im.src = objUrl;
-    });
+    }
+    file.addEventListener('change', function () { onPicked(file); });
+    cam.addEventListener('change', function () { onPicked(cam); });
 
     function exportCover() {
       var cv = document.createElement('canvas');
@@ -2356,7 +2365,7 @@
     refresh();
     return {
       el: el,
-      pick: function () { file.click(); },
+      pick: function () { (hasCamera ? cam : file).click(); },
       hasPhoto: function () { return !!src; },
       _debug: function () { return { quad: quad && quad.map(function (p) { return { x: Math.round(p.x), y: Math.round(p.y) }; }), detected: detected, size: src && [src.width, src.height] }; },
       commit: function () {
@@ -2451,7 +2460,7 @@
       h('div', { class: 'actions' }, saveBtn, h('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: closeModal })));
 
     showModal(form);
-    // Opened from "Add cover photo": go straight to the camera/library (must happen inside the same tap).
+    // Opened from "Add cover photo": go straight to the camera on phones, files on computers (must happen inside the same tap).
     if (opts.pickPhoto) cover.pick();
     else setTimeout(function () { (data.artist ? f.mediaGrade : f.artist).focus(); }, 50);
   }
