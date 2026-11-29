@@ -1,3 +1,4 @@
 tests/shots/
 __pycache__/
 node_modules/
+tests/fixtures/

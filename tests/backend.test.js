@@ -285,7 +285,7 @@ test('discogsSearch maps results and sends auth header', () => {
   ctx.UrlFetchApp._handler = () => ({ code: 200, body: { results: [{ id: 123, title: 'Tool - Lateralus', year: '2005', label: ['Volcano'], catno: '82876', country: 'US', format: ['Vinyl', 'LP', 'Picture Disc'], thumb: 'https://i.discogs.com/t.jpg', cover_image: 'https://i.discogs.com/c.jpg' }] } });
   const out = call(ctx, { code: CODE, action: 'discogsSearch', q: 'tool lateralus' });
   assert.ok(out.ok, out.error);
-  assert.deepStrictEqual(out.results[0], { discogsId: '123', title: 'Tool - Lateralus', year: '2005', label: 'Volcano', catno: '82876', country: 'US', format: 'Vinyl, LP, Picture Disc', thumb: 'https://i.discogs.com/t.jpg', cover: 'https://i.discogs.com/c.jpg' });
+  assert.deepStrictEqual(out.results[0], { discogsId: '123', title: 'Tool - Lateralus', artist: 'Tool', album: 'Lateralus', year: '2005', label: 'Volcano', catno: '82876', country: 'US', format: 'Vinyl, LP, Picture Disc', thumb: 'https://i.discogs.com/t.jpg', cover: 'https://i.discogs.com/c.jpg' });
   const sent = ctx.fetchLog[0];
   assert.match(sent.url, /format=Vinyl/);
   assert.match(sent.url, /q=tool%20lateralus/);
@@ -334,6 +334,99 @@ test('refreshValue updates estValue, or reports no listings', () => {
   assert.match(call(ctx, { code: CODE, action: 'refreshValue', owner: 'Chris', id }).error, /own records/);
   const plain = addRec(ctx, 'Mat', { artist: 'X', title: 'Y' }).record.id;
   assert.match(call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id: plain }).error, /not linked/);
+});
+
+test('search modes build the right Discogs query', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { results: [{ id: 9, title: 'Pink Floyd* - Animals', label: ['Harvest (2)'], format: ['Vinyl'] }] } });
+  const bc = call(ctx, { code: CODE, action: 'discogsSearch', mode: 'barcode', q: '0 77774-6031 2 9' });
+  assert.match(ctx.fetchLog.at(-1).url, /barcode=077774603129(&|$)/);
+  assert.doesNotMatch(ctx.fetchLog.at(-1).url, /[?&]q=/);
+  assert.strictEqual(bc.results[0].artist, 'Pink Floyd');
+  assert.strictEqual(bc.results[0].album, 'Animals');
+  assert.strictEqual(bc.results[0].label, 'Harvest');
+  call(ctx, { code: CODE, action: 'discogsSearch', mode: 'catno', q: 'SHVL 815' });
+  assert.match(ctx.fetchLog.at(-1).url, /catno=SHVL%20815/);
+  call(ctx, { code: CODE, action: 'discogsSearch', mode: 'fields', fields: { artist: 'Tool', title: 'Ænima' } });
+  assert.match(ctx.fetchLog.at(-1).url, /artist=Tool&release_title=%C3%86nima/);
+  assert.match(ctx.fetchLog.at(-1).url, /per_page=5/);
+  assert.match(call(ctx, { code: CODE, action: 'discogsSearch', mode: 'barcode', q: '123' }).error, /too short/);
+});
+
+test('barcode search retries UPC/EAN variant when empty', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = (url) => ({ code: 200, body: { results: /barcode=0077774603129/.test(url) ? [{ id: 1, title: 'A - B' }] : [] } });
+  const out = call(ctx, { code: CODE, action: 'discogsSearch', mode: 'barcode', q: '077774603129' });
+  assert.strictEqual(out.results.length, 1);
+  assert.strictEqual(ctx.fetchLog.length, 2);
+});
+
+test('bulkAdd writes all rows in one go, skips incomplete ones', () => {
+  const ctx = withMembers(env(), 'Mat');
+  addRec(ctx, 'Mat', { artist: 'Existing', title: 'Row' });
+  const out = call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Mat', records: [
+    { artist: 'A', title: 'One', mediaGrade: 'VG+', discogsId: '1' },
+    { artist: '', title: 'No artist' },
+    { artist: 'B', title: 'Two', pricePaid: 'bad' },
+    { artist: 'C', title: 'Three', shelf: 'Crate C' }
+  ] });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.records.length, 2);
+  assert.strictEqual(out.skipped, 2);
+  const all = call(ctx, { code: CODE, action: 'list' }).records;
+  assert.deepStrictEqual(all.map(r => r.title), ['Row', 'One', 'Three']);
+  assert.ok(all.every(r => r.owner === 'Mat' && r.id));
+  assert.match(call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Mat', records: new Array(201).fill({ artist: 'x', title: 'y' }) }).error, /at most 200/);
+});
+
+test('discogsCollection maps vinyl items, grades and notes', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = (url) => ({ code: 200, body: {
+    pagination: { page: 1, pages: 3, items: 250 },
+    releases: [
+      { id: 1, notes: [{ field_id: 1, value: 'Very Good Plus (VG+)' }, { field_id: 2, value: 'Near Mint (NM or M-)' }, { field_id: 3, value: 'Gift from Dad' }],
+        basic_information: { id: 1, title: 'Rumours', year: 1977, cover_image: 'https://i.discogs.com/r.jpg',
+          artists: [{ name: 'Fleetwood Mac', anv: '', join: '' }], labels: [{ name: 'Warner Bros. Records', catno: 'BSK 3010' }],
+          formats: [{ name: 'Vinyl', qty: '1', descriptions: ['LP', 'Album'] }] } },
+      { id: 2, basic_information: { id: 2, title: 'CD thing', artists: [{ name: 'X' }], formats: [{ name: 'CD' }] } },
+      { id: 3, notes: [{ field_id: 1, value: 'Good Plus (G+)' }], basic_information: { id: 3, title: 'Duet', year: 0,
+          artists: [{ name: 'Simon (3)', join: '&' }, { name: 'Garfunkel' }], labels: [], formats: [{ name: 'Vinyl', qty: '2', descriptions: ['LP'] }] } }
+    ] } });
+  const out = call(ctx, { code: CODE, action: 'discogsCollection', username: 'https://www.discogs.com/user/matdigs/collection', page: 1 });
+  assert.ok(out.ok, out.error);
+  assert.match(ctx.fetchLog[0].url, /\/users\/matdigs\/collection\/folders\/0\/releases\?per_page=100&sort=artist&page=1/);
+  assert.strictEqual(out.items.length, 2);
+  assert.strictEqual(out.nonVinyl, 1);
+  assert.strictEqual(out.pages, 3);
+  assert.deepStrictEqual(
+    [out.items[0].artist, out.items[0].mediaGrade, out.items[0].sleeveGrade, out.items[0].notes, out.items[0].catno, out.items[0].format],
+    ['Fleetwood Mac', 'VG+', 'NM', 'Gift from Dad', 'BSK 3010', 'Vinyl LP, Album']);
+  assert.strictEqual(out.items[1].artist, 'Simon & Garfunkel');
+  assert.strictEqual(out.items[1].mediaGrade, 'G+');
+  assert.strictEqual(out.items[1].year, '');
+});
+
+test('private or missing collection gives a helpful error', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = () => ({ code: 403, body: {} });
+  assert.match(call(ctx, { code: CODE, action: 'discogsCollection', username: 'someone' }).error, /public/);
+  ctx.UrlFetchApp._handler = () => ({ code: 404, body: {} });
+  assert.match(call(ctx, { code: CODE, action: 'discogsCollection', username: 'nobody' }).error, /public/);
+  assert.match(call(ctx, { code: CODE, action: 'discogsCollection', username: 'bad name!' }).error, /username/);
+});
+
+test('refreshValue fills empty details but keeps typed ones', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 'tok' }), 'Mat');
+  const id = addRec(ctx, 'Mat', { artist: 'Tool', title: 'Ænima', discogsId: '55', label: 'My label' }).record.id;
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { id: 55, title: 'Ænima', year: 1996, labels: [{ name: 'Zoo', catno: 'Z-1' }],
+    images: [{ uri: 'https://i.discogs.com/a.jpg' }], tracklist: [{ position: 'A1', title: 'Stinkfist', duration: '5:11' }], lowest_price: 50 } });
+  const r = call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id }).record;
+  assert.strictEqual(r.label, 'My label');
+  assert.strictEqual(r.catno, 'Z-1');
+  assert.strictEqual(r.year, '1996');
+  assert.strictEqual(r.coverUrl, 'https://i.discogs.com/a.jpg');
+  assert.strictEqual(JSON.parse(r.tracklist)[0].title, 'Stinkfist');
+  assert.strictEqual(r.estValue, 50);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

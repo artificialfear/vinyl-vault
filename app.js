@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.2.0';
+  var APP_VERSION = '1.3.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -42,7 +42,8 @@
     view: 'mine',
     mine: { q: '', sort: store.get('sortMine', 'artist'), shelf: '' },
     family: { q: '', sort: 'artist', member: '' },
-    add: { q: '', results: null, searching: false }
+    add: { method: store.get('addMethod', 'search'), q: '', results: null, searching: false, quick: store.get('quickAdd', false) },
+    bulk: null
   };
 
   var app = document.getElementById('app');
@@ -358,15 +359,14 @@
       shelves.length ? shelfSel : null,
       sortSelect(state.mine.sort, function (v) { state.mine.sort = v; store.set('sortMine', v); drawGrid(); }),
       h('button', { class: 'btn', type: 'button', text: '⟳', title: 'Refresh', 'aria-label': 'Refresh', onclick: function () { loadAll().then(function () { toast('Up to date'); }); } }),
-      h('button', { class: 'btn', type: 'button', text: 'Export CSV', onclick: exportCsv, disabled: !mine.length }),
-      h('button', { class: 'btn', type: 'button', text: 'Invite family', onclick: openInvite })));
+      h('button', { class: 'btn', type: 'button', text: 'More…', onclick: openMore })));
     wrap.appendChild(grid);
 
     function drawGrid() {
       clear(grid);
       var list = mine.filter(function (r) { return matches(r, state.mine.q) && (!state.mine.shelf || r.shelf === state.mine.shelf); });
       if (!mine.length) {
-        grid.appendChild(h('div', { class: 'empty' }, h('b', { text: 'Your crate is empty' }), 'Tap “+ Add” to drop in your first record.',
+        grid.appendChild(h('div', { class: 'empty' }, h('b', { text: 'Your crate is empty' }), 'Tap “+ Add” to search, scan a barcode, or import a whole list.',
           h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'button', text: '+ Add a record', onclick: function () { setView('add'); } }))));
         return;
       }
@@ -465,74 +465,683 @@
 
   /* ---------------- Add ---------------- */
 
-  function renderAdd() {
-    var wrap = h('div', { style: 'max-width:760px;margin:0 auto' });
-    var input = h('input', { type: 'search', placeholder: 'Artist, album, or catalog number', value: state.add.q, 'aria-label': 'Search Discogs' });
-    var btn = h('button', { class: 'btn primary', type: 'submit', text: 'Search' });
-    var results = h('div', { class: 'results' });
+  var ADD_METHODS = [
+    { id: 'search', label: 'Search' },
+    { id: 'scan', label: 'Scan' },
+    { id: 'catno', label: 'Catalog #' },
+    { id: 'import', label: 'Import' }
+  ];
 
-    wrap.appendChild(h('h2', { text: 'Add a record', style: 'margin:4px 0 4px' }));
-    wrap.appendChild(h('p', { class: 'muted', style: 'margin:0 0 14px',
-      text: state.discogs ? 'Search Discogs and pick your exact pressing. Cover art, tracklist and the current lowest price fill in for you.' : 'Discogs lookups aren’t turned on yet, so enter records by hand for now.' }));
+  function quickDefaults() { return store.get('quickDefaults', { shelf: '', mediaGrade: '', sleeveGrade: '' }); }
+
+  function renderAdd() {
+    var A = state.add;
+    if (!state.discogs && A.method !== 'import') A.method = 'import';
+    var wrap = h('div', { class: 'add-wrap' });
+    wrap.appendChild(h('div', { class: 'add-head' },
+      h('h2', { text: 'Add records' }),
+      h('label', { class: 'switch', title: 'Tap a result to add it instantly with your default shelf and grades' },
+        (function () {
+          var cb = h('input', { type: 'checkbox', 'aria-label': 'Quick-add mode' });
+          cb.checked = !!A.quick;
+          cb.addEventListener('change', function () { A.quick = cb.checked; store.set('quickAdd', A.quick); render(); });
+          return cb;
+        })(),
+        h('span', { class: 'switch-track' }), h('span', { text: 'Quick-add' }))));
+
+    if (A.quick) wrap.appendChild(renderQuickDefaults());
 
     if (state.discogs) {
-      wrap.appendChild(h('form', {
-        class: 'row',
-        onsubmit: function (e) {
-          e.preventDefault();
-          var q = input.value.trim();
-          if (!q) return;
-          state.add.q = q; state.add.searching = true; drawResults();
-          btn.disabled = true;
-          api('discogsSearch', { q: q }).then(function (out) {
-            state.add.results = out.results;
-          }).catch(function (err) {
-            toast(err.message, true);
-          }).then(function () { state.add.searching = false; btn.disabled = false; drawResults(); });
-        }
-      }, h('div', { class: 'grow' }, input), btn));
-    }
-    wrap.appendChild(h('div', { style: 'margin-top:10px' },
-      h('button', { class: 'btn', type: 'button', text: 'Enter manually', onclick: function () { openForm(null, {}); } })));
-    wrap.appendChild(results);
-
-    function drawResults() {
-      clear(results);
-      if (state.add.searching) { results.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Searching Discogs…')); return; }
-      if (!state.add.results) return;
-      if (!state.add.results.length) {
-        results.appendChild(h('div', { class: 'empty', text: 'No vinyl releases found. Try fewer words, or enter it manually.' }));
-        return;
-      }
-      state.add.results.forEach(function (r) {
-        var sub = [r.year, r.label, r.catno, r.country].filter(Boolean).join(' · ');
-        var owned = ownersOf({ discogsId: r.discogsId });
-        results.appendChild(h('button', { type: 'button', class: 'result', onclick: function () { pickRelease(r); } },
-          coverEl(r.thumb),
-          h('div', null,
-            h('div', { class: 'r-title', text: r.title }),
-            h('div', { class: 'r-sub', text: sub }),
-            r.format ? h('div', { class: 'r-sub', text: r.format }) : null,
-            owned.length ? h('div', { class: 'r-sub', style: 'color:var(--accent);font-weight:600', text: 'Owned by ' + owned.join(', ') }) : null)));
+      var seg = h('div', { class: 'seg', role: 'tablist' });
+      ADD_METHODS.forEach(function (m) {
+        seg.appendChild(h('button', {
+          type: 'button', role: 'tab', class: 'seg-btn' + (A.method === m.id ? ' active' : ''), 'aria-selected': A.method === m.id ? 'true' : 'false',
+          text: m.label, onclick: function () { if (A.method !== m.id) { A.method = m.id; store.set('addMethod', m.id); A.results = null; A.message = ''; render(); } }
+        }));
       });
+      wrap.appendChild(seg);
+    } else {
+      wrap.appendChild(h('div', { class: 'notice', text: 'Discogs lookups aren’t turned on, so search and scanning are off. You can still import a list or enter records by hand.' }));
     }
-    drawResults();
-    if (state.discogs && !state.add.results) setTimeout(function () { input.focus(); }, 50);
+
+    if (A.method === 'search') wrap.appendChild(searchForm('q', 'Artist, album, or both', 'Search Discogs and pick your exact pressing.'));
+    else if (A.method === 'catno') wrap.appendChild(searchForm('catno', 'e.g. SHVL 804', 'Use the catalog number printed on the spine or the center label. It’s the best way to find older records with no barcode.'));
+    else if (A.method === 'scan') wrap.appendChild(renderScanPanel());
+    else wrap.appendChild(renderImport());
+
+    if (A.method !== 'import') {
+      wrap.appendChild(h('div', { style: 'margin-top:10px' },
+        h('button', { class: 'btn ghost small', type: 'button', text: 'Can’t find it? Enter manually', onclick: function () { openForm(null, A.quick ? quickDefaults() : {}); } })));
+      wrap.appendChild(renderResults());
+    }
+
+    if (A.autoScan && A.method === 'scan') { A.autoScan = false; setTimeout(openScanner, 150); }
     return wrap;
+  }
+
+  function renderQuickDefaults() {
+    var d = quickDefaults();
+    function save() { store.set('quickDefaults', d); }
+    var shelf = h('input', { list: 'quickShelfList', placeholder: 'Default shelf (optional)', 'aria-label': 'Default shelf', value: d.shelf || '' });
+    shelf.addEventListener('input', function () { d.shelf = shelf.value.trim(); save(); });
+    function gradeSel(key, label) {
+      var sel = h('select', { 'aria-label': label });
+      GRADES.forEach(function (g) {
+        var o = h('option', { value: g, text: g ? label + ': ' + g : label + ': —' });
+        if ((d[key] || '') === g) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.addEventListener('change', function () { d[key] = sel.value; save(); });
+      return sel;
+    }
+    return h('div', { class: 'quick-bar' },
+      h('div', { class: 'small muted', text: 'Quick-add is on: tapping a result adds it right away with these defaults. A unique barcode match is added automatically.' }),
+      h('div', { class: 'quick-fields' }, shelf, gradeSel('mediaGrade', 'Media'), gradeSel('sleeveGrade', 'Sleeve')),
+      h('datalist', { id: 'quickShelfList' }, uniqueShelves(myRecords()).map(function (s) { return h('option', { value: s }); })));
+  }
+
+  function searchForm(mode, placeholder, hint) {
+    var A = state.add;
+    var input = h('input', { type: 'search', placeholder: placeholder, value: A.lastMode === mode ? A.q : '', 'aria-label': placeholder, autocapitalize: mode === 'catno' ? 'characters' : 'off' });
+    var btn = h('button', { class: 'btn primary', type: 'submit', text: 'Search', disabled: A.searching });
+    setTimeout(function () { if (!A.results && document.activeElement === document.body) input.focus(); }, 50);
+    return h('div', null,
+      h('p', { class: 'muted small', style: 'margin:4px 0 10px', text: hint }),
+      h('form', { class: 'row', onsubmit: function (e) { e.preventDefault(); runSearch(mode, input.value.trim()); } },
+        h('div', { class: 'grow' }, input), btn));
+  }
+
+  function renderScanPanel() {
+    var digits = h('input', { inputmode: 'numeric', placeholder: 'Or type the barcode #', 'aria-label': 'Barcode number' });
+    return h('div', null,
+      h('p', { class: 'muted small', style: 'margin:4px 0 10px', text: 'Point your camera at the barcode on the back cover. Most records from the early ’80s on have one; older ones usually don’t, so use Catalog # for those.' }),
+      h('button', { class: 'btn primary block scan-btn', type: 'button', onclick: openScanner }, h('span', { 'aria-hidden': 'true', text: '▥ ' }), 'Open camera'),
+      h('form', { class: 'row', style: 'margin-top:10px', onsubmit: function (e) { e.preventDefault(); runSearch('barcode', digits.value); } },
+        h('div', { class: 'grow' }, digits), h('button', { class: 'btn', type: 'submit', text: 'Look up' })));
+  }
+
+  function runSearch(mode, q) {
+    var A = state.add;
+    if (!q || A.searching) return;
+    A.q = q; A.lastMode = mode; A.searching = true; A.message = ''; A.results = null;
+    render();
+    api('discogsSearch', { q: q, mode: mode }).then(function (out) {
+      A.results = out.results;
+      if (!out.results.length) {
+        A.message = mode === 'barcode' ? 'No vinyl release on Discogs has barcode ' + q.replace(/\D/g, '') + '. Try Catalog # or Search instead.'
+          : mode === 'catno' ? 'No vinyl release with catalog # “' + q + '”. Try it without spaces or dashes, or use Search.'
+          : 'No vinyl releases found. Try fewer words, or enter it manually.';
+      }
+    }).catch(function (err) { A.message = err.message; }).then(function () {
+      A.searching = false;
+      render();
+      if (A.quick && mode === 'barcode' && A.results && A.results.length === 1) quickAdd(A.results[0]);
+    });
+  }
+
+  function renderResults() {
+    var A = state.add;
+    var box = h('div', { class: 'results' });
+    if (A.searching) { box.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Searching Discogs…')); return box; }
+    if (A.message) box.appendChild(h('div', { class: 'empty', text: A.message }));
+    if (!A.results || !A.results.length) return box;
+    if (A.results.length > 1 && A.lastMode === 'barcode') {
+      box.appendChild(h('div', { class: 'notice small', text: A.results.length + ' pressings share this barcode. Match the label, country and catalog # on your copy.' }));
+    }
+    A.results.forEach(function (r) {
+      var sub = [r.year, r.label, r.catno, r.country].filter(Boolean).join(' · ');
+      var owned = ownersOf({ discogsId: r.discogsId });
+      box.appendChild(h('button', { type: 'button', class: 'result', onclick: function () { if (A.quick) quickAdd(r); else pickRelease(r); } },
+        coverEl(r.thumb),
+        h('div', null,
+          h('div', { class: 'r-title', text: r.title }),
+          h('div', { class: 'r-sub', text: sub }),
+          r.format ? h('div', { class: 'r-sub', text: r.format }) : null,
+          owned.length ? h('div', { class: 'r-sub', style: 'color:var(--accent);font-weight:600', text: 'Owned by ' + owned.join(', ') }) : null),
+        A.quick ? h('span', { class: 'r-add', 'aria-hidden': 'true', text: '+' }) : null));
+    });
+    return box;
+  }
+
+  function releaseToRecord(rel, fallback) {
+    return {
+      artist: rel.artist || (fallback && fallback.artist) || '', title: rel.title || (fallback && fallback.album) || '',
+      year: rel.year, label: rel.label, catno: rel.catno, country: rel.country, format: rel.format, discogsId: rel.discogsId,
+      coverUrl: rel.coverUrl || (fallback && fallback.cover) || '', tracklist: rel.tracklist,
+      estValue: rel.lowestPrice === '' ? '' : rel.lowestPrice,
+      valueUpdated: rel.lowestPrice === '' ? '' : new Date().toISOString()
+    };
   }
 
   function pickRelease(r) {
     showModal(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Pulling release details…'));
     api('discogsRelease', { discogsId: r.discogsId }).then(function (out) {
-      var rel = out.release;
-      openForm(null, {
-        artist: rel.artist, title: rel.title, year: rel.year, label: rel.label, catno: rel.catno,
-        country: rel.country, format: rel.format, discogsId: rel.discogsId,
-        coverUrl: rel.coverUrl || r.cover, tracklist: rel.tracklist,
-        estValue: rel.lowestPrice === '' ? '' : rel.lowestPrice,
-        valueUpdated: rel.lowestPrice === '' ? '' : new Date().toISOString()
-      });
+      openForm(null, releaseToRecord(out.release, r));
     }).catch(function (err) { closeModal(); toast(err.message, true); });
+  }
+
+  /** Quick-add: fetch details, apply defaults, save, offer Undo, and get ready for the next one. */
+  function quickAdd(r, force) {
+    var A = state.add;
+    if (A.busy) return;
+    if (!force && ownersOf({ discogsId: r.discogsId }).indexOf('you') >= 0) {
+      toast('Already in your crate: ' + (r.album || r.title), false, { label: 'Add anyway', fn: function () { quickAdd(r, true); } });
+      return;
+    }
+    A.busy = true;
+    toast('Adding ' + (r.album || r.title) + '…');
+    api('discogsRelease', { discogsId: r.discogsId }).then(function (out) {
+      var rec = releaseToRecord(out.release, r);
+      var d = quickDefaults();
+      rec.shelf = d.shelf || ''; rec.mediaGrade = d.mediaGrade || ''; rec.sleeveGrade = d.sleeveGrade || '';
+      return api('add', { owner: state.me, record: rec });
+    }).then(function (out) {
+      upsertLocal(out.record);
+      A.results = null; A.message = ''; A.q = '';
+      A.autoScan = A.method === 'scan';
+      render();
+      toast('Added: ' + out.record.title, false, { label: 'Undo', fn: function () {
+        api('delete', { owner: state.me, id: out.record.id }).then(function () { removeLocal(out.record.id); toast('Removed'); render(); })
+          .catch(function (err) { toast(err.message, true); });
+      } });
+    }).catch(function (err) { toast(err.message, true); }).then(function () { A.busy = false; });
+  }
+
+  /* ---------------- Barcode scanner ---------------- */
+
+  var zxingLoading = null;
+  function loadZxing() {
+    if (window.ZXing) return Promise.resolve(window.ZXing);
+    if (!zxingLoading) {
+      zxingLoading = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = 'vendor/zxing.min.js?v=' + APP_VERSION;
+        s.onload = function () { window.ZXing ? resolve(window.ZXing) : reject(new Error('Scanner failed to load.')); };
+        s.onerror = function () { zxingLoading = null; reject(new Error('Scanner failed to load. Check your connection.')); };
+        document.head.appendChild(s);
+      });
+    }
+    return zxingLoading;
+  }
+
+  function openScanner() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast('This browser can’t use the camera here. Type the barcode numbers instead.', true);
+      return;
+    }
+    if (state.lastScan) state.lastScan.at = Date.now(); // cooldown counts from when the camera reopens
+    var video = h('video', { playsinline: true, muted: true, autoplay: true, 'aria-label': 'Camera preview' });
+    var status = h('div', { class: 'scan-status', text: 'Starting camera…' });
+    var reader = null;
+    var last = '', hits = 0, done = false;
+
+    function stop() {
+      done = true;
+      if (video.srcObject) { video.srcObject.getTracks().forEach(function (t) { t.stop(); }); video.srcObject = null; }
+      state.stopScanner = null;
+    }
+    state.stopScanner = stop;
+
+    showModal(h('div', null,
+      h('div', { class: 'modal-head' }, h('h2', { text: 'Scan barcode' }),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
+      h('div', { class: 'scan-view' }, video, h('div', { class: 'scan-guide', 'aria-hidden': 'true' }, h('div', { class: 'scan-line' }))),
+      status,
+      h('p', { class: 'muted small', text: 'Hold the barcode flat inside the box, about 6 inches away. Turn on more light if it struggles.' })));
+
+    var stream = null;
+    Promise.all([loadZxing(), navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })]).then(function (res) {
+      var ZX = res[0];
+      stream = res[1];
+      if (done) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      video.srcObject = stream;
+      var hints = new Map();
+      hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.EAN_8, ZX.BarcodeFormat.UPC_A, ZX.BarcodeFormat.UPC_E]);
+      hints.set(ZX.DecodeHintType.TRY_HARDER, true);
+      reader = new ZX.BrowserMultiFormatReader(hints);
+      status.textContent = 'Looking for a barcode…';
+      // Our own loop instead of ZXing's video helpers: in @zxing/library 0.21 those invert every video frame
+      // (so normal barcodes never read) and stop for good on the first unexpected error.
+      // We draw each frame to our own canvas and decode it, trying inverted colors only on every other frame.
+      var canvas = document.createElement('canvas');
+      var ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+      var frame = 0;
+      function readFrame() {
+        var w = video.videoWidth, hgt = video.videoHeight;
+        if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; }
+        ctx2d.drawImage(video, 0, 0, w, hgt);
+        var invert = (frame++ % 2) === 1;
+        var bitmap = new ZX.BinaryBitmap(new ZX.HybridBinarizer(new ZX.HTMLCanvasElementLuminanceSource(canvas, invert)));
+        return reader.decodeBitmap(bitmap).getText();
+      }
+      function tick() {
+        if (done) return;
+        var text = null;
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          try { text = readFrame(); } catch (e) { text = null; }
+        }
+        // Ignore the record that was just scanned for a few seconds, so reopening the scanner with it still in hand doesn't re-read it.
+        if (text && state.lastScan && text === state.lastScan.code && Date.now() - state.lastScan.at < 4000) text = null;
+        if (text) {
+          // Require two matching reads to avoid misreads.
+          hits = text === last ? hits + 1 : 1;
+          last = text;
+          if (hits >= 2) {
+            state.lastScan = { code: text, at: Date.now() };
+            stop();
+            if (navigator.vibrate) navigator.vibrate(60);
+            closeModal();
+            state.add.method = 'scan';
+            runSearch('barcode', text);
+            return;
+          }
+        }
+        setTimeout(tick, 120);
+      }
+      return video.play().catch(function () { /* autoplay attribute covers it */ }).then(tick);
+    }).catch(function (err) {
+      var msg = err && err.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera for this site in your browser settings, or type the numbers instead.'
+        : err && (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') ? 'No camera found on this device. Type the barcode numbers instead.'
+        : (err && err.message) || 'Could not start the camera.';
+      status.textContent = msg;
+      status.classList.add('error');
+    });
+  }
+
+  /* ---------------- Import ---------------- */
+
+  function renderImport() {
+    var A = state.add;
+    var I = A.imp || (A.imp = { tab: state.discogs ? 'discogs' : 'csv' });
+    var wrap = h('div');
+    if (state.discogs) {
+      wrap.appendChild(h('div', { class: 'chips', style: 'margin:4px 0 12px' },
+        h('button', { type: 'button', class: 'chip text-only' + (I.tab === 'discogs' ? ' active' : ''), text: 'From a Discogs collection', onclick: function () { I.tab = 'discogs'; render(); } }),
+        h('button', { type: 'button', class: 'chip text-only' + (I.tab === 'csv' ? ' active' : ''), text: 'From a list / CSV', onclick: function () { I.tab = 'csv'; render(); } })));
+    }
+    wrap.appendChild(I.tab === 'discogs' && state.discogs ? renderDiscogsImport(I) : renderCsvImport(I));
+    return wrap;
+  }
+
+  function progressBar(done, total, label) {
+    var pct = total ? Math.round(done / total * 100) : 0;
+    return h('div', { class: 'progress' },
+      h('div', { class: 'progress-label', text: label }),
+      h('div', { class: 'progress-track' }, h('div', { class: 'progress-fill', style: 'width:' + pct + '%' })));
+  }
+
+  function renderDiscogsImport(I) {
+    var D = I.discogs || (I.discogs = { username: '', items: null, loading: false, page: 0, pages: 0, nonVinyl: 0, shelf: '' });
+    var wrap = h('div');
+    if (!D.items && !D.loading) {
+      var user = h('input', { placeholder: 'Discogs username', value: D.username, 'aria-label': 'Discogs username', autocapitalize: 'off', autocorrect: 'off' });
+      wrap.appendChild(h('p', { class: 'muted small', style: 'margin:0 0 10px', text: 'Pulls in every vinyl record from someone’s Discogs collection, with covers and condition grades. Their collection must be public. If it’s private, they can export it from Discogs as a CSV and use the list import instead.' }));
+      wrap.appendChild(h('form', { class: 'row', onsubmit: function (e) { e.preventDefault(); D.username = user.value.trim(); if (D.username) loadCollection(D); } },
+        h('div', { class: 'grow' }, user), h('button', { class: 'btn primary', type: 'submit', text: 'Load collection' })));
+      return wrap;
+    }
+    if (D.loading) {
+      wrap.appendChild(progressBar(D.page, D.pages || 1, 'Loading page ' + Math.max(D.page, 1) + (D.pages ? ' of ' + D.pages : '') + '…'));
+      wrap.appendChild(h('button', { class: 'btn ghost small', type: 'button', text: 'Stop', onclick: function () { D.stop = true; } }));
+      return wrap;
+    }
+    return renderReview(D.items.map(function (it) { return { rec: it, include: true }; }), {
+      key: 'discogs', intro: D.items.length + ' vinyl records in ' + D.username + '’s collection' + (D.nonVinyl ? ' (' + D.nonVinyl + ' CDs/tapes skipped)' : '') + '.',
+      onBack: function () { I.discogs = null; render(); }
+    });
+  }
+
+  function loadCollection(D) {
+    D.loading = true; D.items = []; D.page = 0; D.pages = 0; D.nonVinyl = 0; D.stop = false;
+    render();
+    function next(page) {
+      return discogsCall('discogsCollection', { username: D.username, page: page }).then(function (out) {
+        D.items = D.items.concat(out.items); D.nonVinyl += out.nonVinyl || 0; D.page = page; D.pages = Math.min(out.pages, 30);
+        if (state.view === 'add') render();
+        if (page < D.pages && !D.stop) return sleep(1000).then(function () { return next(page + 1); });
+      });
+    }
+    next(1).catch(function (err) { toast(err.message, true); if (!D.items.length) D.items = null; }).then(function () {
+      D.loading = false;
+      if (D.items && !D.items.length) { toast('No vinyl found in that collection.', true); D.items = null; }
+      render();
+    });
+  }
+
+  /* CSV / pasted list */
+
+  var CSV_FIELDS = {
+    artist: /^(artist|artists|band)$/, title: /^(title|album|record|release|name)$/, year: /^(year|released|release year)$/,
+    label: /^(label|labels)$/, catno: /^(catno|cat ?no\.?|catalog ?#?|catalog ?number|cat ?#)$/, format: /^(format)$/,
+    discogsId: /^(release ?id|discogs ?(release )?id|discogsid)$/, shelf: /^(shelf|location|crate)$/,
+    notes: /^(notes|collection ?notes|comments?)$/, pricePaid: /^(price|price ?paid|paid|cost)$/,
+    mediaGrade: /^(media|media ?grade|media ?condition|collection ?media ?condition|condition|vinyl ?condition)$/,
+    sleeveGrade: /^(sleeve|sleeve ?grade|sleeve ?condition|collection ?sleeve ?condition|cover ?condition)$/
+  };
+
+  function parseDelimited(text) {
+    text = String(text || '').replace(/^﻿/, '');
+    var first = text.split(/\r?\n/)[0] || '';
+    var delim = (first.match(/\t/g) || []).length ? '\t' : ((first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',');
+    var rows = [], row = [], cell = '', q = false;
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charAt(i);
+      if (q) {
+        if (c === '"') { if (text.charAt(i + 1) === '"') { cell += '"'; i++; } else q = false; }
+        else cell += c;
+      } else if (c === '"' && cell === '') q = true;
+      else if (c === delim) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text.charAt(i + 1) === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.map(function (r) { return r.map(function (x) { return x.trim(); }); }).filter(function (r) { return r.some(Boolean); });
+  }
+
+  function gradeFrom(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    if (GRADES.indexOf(s.toUpperCase()) > 0) return s.toUpperCase();
+    var tests = [[/near mint|\(nm|\bnm\b|\bm-/i, 'NM'], [/\bmint\b|^m$|\(m\)/i, 'M'], [/very good plus|vg\+/i, 'VG+'], [/very good|\bvg\b/i, 'VG'],
+      [/good plus|g\+/i, 'G+'], [/\bgood\b|^g$/i, 'G'], [/\bfair\b|^f$/i, 'F'], [/\bpoor\b|^p$/i, 'P'], [/generic/i, 'Generic'], [/no cover/i, 'No Cover'], [/sealed/i, 'Sealed']];
+    for (var i = 0; i < tests.length; i++) if (tests[i][0].test(s)) return tests[i][1];
+    return '';
+  }
+
+  function rowsToRecords(rows) {
+    if (!rows.length) return { records: [], headerless: false };
+    var head = rows[0].map(function (x) { return x.toLowerCase().replace(/[_\s]+/g, ' ').trim(); });
+    var map = {};
+    head.forEach(function (hname, i) {
+      Object.keys(CSV_FIELDS).forEach(function (f) { if (map[f] === undefined && CSV_FIELDS[f].test(hname)) map[f] = i; });
+    });
+    var headerless = map.artist === undefined || map.title === undefined;
+    if (headerless) map = { artist: 0, title: 1 };
+    var body = headerless ? rows : rows.slice(1);
+    var records = body.map(function (r) {
+      var rec = {};
+      Object.keys(map).forEach(function (f) { rec[f] = r[map[f]] || ''; });
+      if (headerless && rows[0].length === 1) {
+        var parts = String(r[0]).split(/\s+[-–—]\s+/);
+        rec.artist = parts[0] || ''; rec.title = parts.slice(1).join(' - ');
+      }
+      rec.artist = rec.artist.replace(/\s\(\d+\)$/, '').replace(/\*$/, '');
+      rec.mediaGrade = gradeFrom(rec.mediaGrade); rec.sleeveGrade = gradeFrom(rec.sleeveGrade);
+      rec.discogsId = String(rec.discogsId || '').replace(/\D/g, '');
+      rec.pricePaid = String(rec.pricePaid || '').replace(/[^0-9.]/g, '');
+      if (rec.year === '0') rec.year = '';
+      return rec;
+    }).filter(function (rec) { return rec.artist && rec.title; });
+    return { records: records, headerless: headerless };
+  }
+
+  function renderCsvImport(I) {
+    var C = I.csv || (I.csv = { rows: null });
+    var wrap = h('div');
+    if (C.rows) {
+      return renderReview(C.rows, {
+        key: 'csv', intro: C.rows.length + ' records from your list.' + (C.headerless ? ' No header row found, so columns were read as artist, title.' : ''),
+        canMatch: state.discogs, onBack: function () { I.csv = null; render(); }
+      });
+    }
+    var area = h('textarea', { rows: '8', placeholder: 'Artist, Title\nPink Floyd, Animals\nFleetwood Mac, Rumours\n\nOr paste straight from a spreadsheet.', 'aria-label': 'Paste your list' });
+    var file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', 'aria-label': 'Choose a CSV file' });
+    function load(text) {
+      var res = rowsToRecords(parseDelimited(text));
+      if (!res.records.length) { toast('Couldn’t find any artist/title rows in that list.', true); return; }
+      C.rows = res.records.map(function (rec) { return { rec: rec, include: true, match: rec.discogsId ? 'id' : null }; });
+      C.headerless = res.headerless;
+      render();
+    }
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) { toast('That file is too big (2 MB max).', true); return; }
+      f.text().then(load);
+    });
+    wrap.appendChild(h('p', { class: 'muted small', style: 'margin:0 0 10px', text: 'Paste a list or choose a CSV file. It needs artist and title columns. Year, label, catalog #, shelf, grades, notes and price are picked up too. A Discogs collection export works as-is.' }));
+    wrap.appendChild(area);
+    wrap.appendChild(h('div', { class: 'row', style: 'margin-top:10px' },
+      h('button', { class: 'btn primary', type: 'button', text: 'Use pasted list', onclick: function () { if (area.value.trim()) load(area.value); } }),
+      h('label', { class: 'btn' }, 'Choose file…', file)));
+    return wrap;
+  }
+
+  /* Shared review screen for both imports */
+
+  function renderReview(rows, opts) {
+    var key = opts.key;
+    var R = state.add.review && state.add.review.key === key ? state.add.review : (state.add.review = { key: key, rows: rows, shelf: '', matching: false, matched: 0, importing: false });
+    rows = R.rows;
+    var mine = {};
+    myRecords().forEach(function (r) { if (r.discogsId) mine[r.discogsId] = true; mine[norm(r.artist) + '|' + norm(r.title)] = true; });
+    rows.forEach(function (row) {
+      if (row.dupChecked) return;
+      row.dupChecked = true;
+      row.dup = !!((row.rec.discogsId && mine[row.rec.discogsId]) || mine[norm(row.rec.artist) + '|' + norm(row.rec.title)]);
+      if (row.dup) row.include = false;
+    });
+    var included = rows.filter(function (r) { return r.include; }).length;
+    var dups = rows.filter(function (r) { return r.dup; }).length;
+    var needMatch = opts.canMatch && rows.some(function (r) { return !r.match; });
+    var wrap = h('div');
+
+    wrap.appendChild(h('div', { class: 'review-head' },
+      h('div', null, h('b', { text: opts.intro }),
+        dups ? h('div', { class: 'small muted', text: dups + ' look like records already in your crate and are unchecked.' }) : null),
+      h('button', { class: 'btn ghost small', type: 'button', text: '← Start over', onclick: function () { state.add.review = null; opts.onBack(); } })));
+
+    if (R.matching) {
+      wrap.appendChild(progressBar(R.matched, rows.length, 'Matching with Discogs: ' + R.matched + ' of ' + rows.length + '…'));
+      wrap.appendChild(h('button', { class: 'btn ghost small', type: 'button', text: 'Stop matching', onclick: function () { R.stop = true; } }));
+    } else if (needMatch) {
+      wrap.appendChild(h('div', { class: 'notice' },
+        'Match these to Discogs to get covers, exact pressings and values. It takes about a second per record (~' + Math.max(1, Math.ceil(rows.filter(function (r) { return !r.match; }).length / 50)) + ' min). ',
+        h('button', { class: 'btn primary small', type: 'button', text: 'Match with Discogs', onclick: function () { matchRows(R); } })));
+    }
+
+    var shelf = h('input', { list: 'importShelfList', placeholder: 'Shelf (optional)', value: R.shelf, 'aria-label': 'Shelf for imported records' });
+    shelf.addEventListener('input', function () { R.shelf = shelf.value.trim(); });
+    var importBtn = h('button', { class: 'btn primary', type: 'button', text: R.importing ? 'Importing…' : 'Import ' + included + ' record' + (included === 1 ? '' : 's'), disabled: !included || R.importing || R.matching });
+    importBtn.addEventListener('click', function () { importRows(R); });
+    wrap.appendChild(h('div', { class: 'row review-actions' },
+      h('div', { class: 'grow' }, shelf),
+      h('button', { class: 'btn small', type: 'button', text: 'All', onclick: function () { rows.forEach(function (r) { r.include = true; }); render(); } }),
+      h('button', { class: 'btn small', type: 'button', text: 'None', onclick: function () { rows.forEach(function (r) { r.include = false; }); render(); } }),
+      importBtn));
+    wrap.appendChild(h('datalist', { id: 'importShelfList' }, uniqueShelves(myRecords()).map(function (s) { return h('option', { value: s }); })));
+
+    var list = h('div', { class: 'review-list' });
+    rows.forEach(function (row) {
+      var rec = row.rec;
+      var cb = h('input', { type: 'checkbox', 'aria-label': 'Include ' + rec.title });
+      cb.checked = row.include;
+      cb.addEventListener('change', function () { row.include = cb.checked; render(); });
+      var cand = row.candidates && row.candidates[row.pick];
+      var cover = (cand && cand.thumb) || rec.coverUrl || '';
+      var detail = cand ? [cand.year, cand.label, cand.catno, cand.country].filter(Boolean).join(' · ') : [rec.year, rec.label, rec.catno].filter(Boolean).join(' · ');
+      var matchEl = null;
+      if (row.candidates && row.candidates.length) {
+        matchEl = h('select', { class: 'match-select', 'aria-label': 'Discogs match for ' + rec.title });
+        row.candidates.forEach(function (c, i) {
+          var o = h('option', { value: String(i), text: c.title + (c.year ? ' (' + c.year + ')' : '') + (c.catno ? ' · ' + c.catno : '') + (c.country ? ' · ' + c.country : '') });
+          if (i === row.pick) o.selected = true;
+          matchEl.appendChild(o);
+        });
+        var none = h('option', { value: '-1', text: 'No match: add as typed' });
+        if (row.pick === -1) none.selected = true;
+        matchEl.appendChild(none);
+        matchEl.addEventListener('change', function () { row.pick = parseInt(matchEl.value, 10); render(); });
+      } else if (row.match === 'none') {
+        matchEl = h('div', { class: 'small muted', text: 'No Discogs match, will be added as typed' });
+      } else if (row.match === 'id') {
+        matchEl = h('div', { class: 'small muted', text: 'Discogs release #' + rec.discogsId });
+      }
+      list.appendChild(h('div', { class: 'review-row' + (row.include ? '' : ' off') },
+        h('label', { class: 'review-check' }, cb),
+        h('div', { class: 'review-cover' }, coverEl(cover)),
+        h('div', { class: 'review-main' },
+          h('div', { class: 'r-title', text: rec.title }),
+          h('div', { class: 'r-sub', text: rec.artist + (detail ? ' · ' + detail : '') }),
+          row.dup ? h('div', { class: 'small', style: 'color:var(--accent);font-weight:600', text: 'Already in your crate' }) : null,
+          matchEl)));
+    });
+    wrap.appendChild(list);
+    return wrap;
+  }
+
+  function matchRows(R) {
+    R.matching = true; R.stop = false; R.matched = R.rows.filter(function (r) { return r.match; }).length;
+    render();
+    var todo = R.rows.filter(function (r) { return !r.match; });
+    var i = 0;
+    function step() {
+      if (R.stop || i >= todo.length) return Promise.resolve();
+      var row = todo[i++];
+      return discogsCall('discogsSearch', { mode: 'fields', fields: { artist: row.rec.artist, title: row.rec.title, catno: row.rec.catno } }).then(function (out) {
+        var res = out.results;
+        if (!res.length && row.rec.catno) {
+          return sleep(1000).then(function () { return discogsCall('discogsSearch', { mode: 'fields', fields: { artist: row.rec.artist, title: row.rec.title } }); })
+            .then(function (o2) { return o2.results; });
+        }
+        return res;
+      }).then(function (res) {
+        if (res.length) { row.candidates = res; row.pick = 0; row.match = 'search'; } else { row.match = 'none'; }
+      }).catch(function (err) {
+        if (/passcode/i.test(err.message)) throw err;
+        row.match = 'none';
+      }).then(function () {
+        R.matched++;
+        if (state.view === 'add') render();
+        return sleep(1000).then(step);
+      });
+    }
+    step().catch(function (err) { toast(err.message, true); }).then(function () { R.matching = false; render(); });
+  }
+
+  function reviewRowToRecord(row, shelf) {
+    var rec = row.rec;
+    var out = {
+      artist: rec.artist, title: rec.title, year: rec.year || '', label: rec.label || '', catno: rec.catno || '',
+      format: rec.format || '', country: rec.country || '', discogsId: rec.discogsId || '', coverUrl: rec.coverUrl || '',
+      mediaGrade: rec.mediaGrade || '', sleeveGrade: rec.sleeveGrade || '', notes: rec.notes || '',
+      pricePaid: rec.pricePaid || '', shelf: rec.shelf || shelf || ''
+    };
+    var c = row.candidates && row.pick >= 0 ? row.candidates[row.pick] : null;
+    if (c) {
+      out.artist = c.artist || out.artist; out.title = c.album || out.title;
+      out.year = c.year || out.year; out.label = c.label || out.label; out.catno = c.catno || out.catno;
+      out.country = c.country || ''; out.format = c.format || out.format; out.discogsId = c.discogsId; out.coverUrl = c.cover || '';
+    }
+    return out;
+  }
+
+  function importRows(R) {
+    var picked = R.rows.filter(function (r) { return r.include; });
+    if (!picked.length) return;
+    var recs = picked.map(function (r) { return reviewRowToRecord(r, R.shelf); });
+    R.importing = true;
+    render();
+    var added = [], skipped = 0, chunks = [];
+    for (var i = 0; i < recs.length; i += 100) chunks.push(recs.slice(i, i + 100));
+    chunks.reduce(function (p, chunk) {
+      return p.then(function () {
+        return api('bulkAdd', { owner: state.me, records: chunk }).then(function (out) {
+          out.records.forEach(function (r) { upsertLocal(r); added.push(r); });
+          skipped += out.skipped || 0;
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      state.add.review = null;
+      if (state.add.imp) { state.add.imp.csv = null; state.add.imp.discogs = null; }
+      setView('mine');
+      toast('Imported ' + added.length + ' record' + (added.length === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped)' : ''));
+      var linked = added.filter(function (r) { return r.discogsId; }).map(function (r) { return r.id; });
+      if (linked.length && state.discogs) startBulkUpdate(linked, 'Getting covers, tracklists and values');
+    }).catch(function (err) {
+      R.importing = false;
+      toast(err.message + (added.length ? ' (' + added.length + ' were imported before the error)' : ''), true);
+      render();
+    });
+  }
+
+  /* ---------------- Bulk "update from Discogs" (runs in the background with a progress bar) ---------------- */
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  /** Discogs-backed calls: wait and retry once when Discogs rate-limits us. */
+  function discogsCall(action, data) {
+    return api(action, data).catch(function (err) {
+      if (!/busy/i.test(err.message)) throw err;
+      toast('Discogs asked us to slow down. Waiting 30 seconds…');
+      return sleep(30000).then(function () { return api(action, data); });
+    });
+  }
+
+  function startBulkUpdate(ids, label) {
+    if (state.bulk && state.bulk.running) { toast('An update is already running.'); return; }
+    var B = state.bulk = { ids: ids, i: 0, ok: 0, failed: 0, running: true, stop: false, label: label };
+    drawBulkBar();
+    function step() {
+      if (B.stop || B.i >= B.ids.length) return Promise.resolve();
+      var id = B.ids[B.i];
+      return discogsCall('refreshValue', { owner: state.me, id: id }).then(function (out) {
+        upsertLocal(out.record); B.ok++;
+      }).catch(function (err) {
+        if (/passcode/i.test(err.message)) { B.stop = true; return; }
+        B.failed++;
+      }).then(function () {
+        B.i++;
+        drawBulkBar();
+        if (B.i % 10 === 0 && state.view !== 'add' && !modal.open) render();
+        return sleep(1000).then(step);
+      });
+    }
+    step().then(function () {
+      B.running = false;
+      drawBulkBar();
+      if (!modal.open && state.view !== 'add') render();
+      toast((B.stop ? 'Stopped. ' : 'Done. ') + B.ok + ' updated' + (B.failed ? ', ' + B.failed + ' couldn’t be updated' : '') + '.');
+      setTimeout(function () { if (state.bulk === B) { state.bulk = null; drawBulkBar(); } }, 4000);
+    });
+  }
+
+  function drawBulkBar() {
+    var bar = document.getElementById('bulkBar');
+    if (!bar) return;
+    clear(bar);
+    var B = state.bulk;
+    if (!B) { bar.hidden = true; return; }
+    bar.hidden = false;
+    var label = B.running ? B.label + ': ' + B.i + ' of ' + B.ids.length + ' (about ' + Math.max(1, Math.ceil((B.ids.length - B.i) * 1.8 / 60)) + ' min left)' : 'Finished: ' + B.ok + ' updated';
+    bar.appendChild(h('div', { class: 'bulk-inner' },
+      progressBar(B.i, B.ids.length, label),
+      B.running ? h('button', { class: 'btn ghost small', type: 'button', text: 'Stop', onclick: function () { B.stop = true; } }) : null));
+  }
+
+  function openMore() {
+    var mine = myRecords();
+    var linked = mine.filter(function (r) { return r.discogsId; });
+    var missing = linked.filter(function (r) { return !r.coverUrl || !r.tracklist || r.estValue === ''; });
+    function item(title, sub, fn, disabled) {
+      return h('button', { class: 'menu-item', type: 'button', disabled: disabled, onclick: function () { closeModal(); fn(); } },
+        h('b', { text: title }), h('span', { class: 'small muted', text: sub }));
+    }
+    var items = [];
+    if (state.discogs) {
+      items.push(item('Fill in missing details', missing.length + ' record' + (missing.length === 1 ? ' is' : 's are') + ' missing a cover, tracklist or value. About ' + Math.max(1, Math.ceil(missing.length * 1.8 / 60)) + ' min.',
+        function () { startBulkUpdate(missing.map(function (r) { return r.id; }), 'Filling in details'); }, !missing.length));
+      items.push(item('Update all values', 'Refresh the Discogs price for all ' + linked.length + ' linked records. About ' + Math.max(1, Math.ceil(linked.length * 1.8 / 60)) + ' min.',
+        function () { startBulkUpdate(linked.map(function (r) { return r.id; }), 'Updating values'); }, !linked.length));
+    }
+    items.push(item('Export CSV', 'Download your crate as a spreadsheet file.', exportCsv, !mine.length));
+    items.push(item('Invite family', 'Copy a link that signs family in without the passcode.', openInvite));
+    showModal(h('div', null,
+      h('div', { class: 'modal-head' }, h('h2', { text: 'More' }),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
+      h('div', { class: 'menu' }, items)));
   }
 
   /** Family members (other than the excluded id) who own a matching record. */
@@ -550,16 +1159,27 @@
   /* ---------------- Modal: detail ---------------- */
 
   function showModal(content) {
+    if (state.stopScanner && !content.querySelector('video')) state.stopScanner();
     clear(modalBody);
     modalBody.appendChild(content);
     if (!modal.open) { if (modal.showModal) modal.showModal(); else modal.setAttribute('open', ''); }
+    var t = document.getElementById('toast');
+    if (t.parentNode !== modal) modal.appendChild(t);
   }
   function closeModal() {
     state.openId = null;
+    if (state.stopScanner) state.stopScanner();
     var t = document.getElementById('toast');
     if (t.parentNode === modal) document.body.appendChild(t);
     if (modal.open) { if (modal.close) modal.close(); else modal.removeAttribute('open'); } }
   modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+  // Esc closes the dialog natively; make sure the camera stops and the toast comes back out.
+  modal.addEventListener('close', function () {
+    if (state.stopScanner) state.stopScanner();
+    state.openId = null;
+    var t = document.getElementById('toast');
+    if (t.parentNode === modal) document.body.appendChild(t);
+  });
 
   function findRec(id) { return state.records.filter(function (r) { return r.id === id; })[0]; }
 

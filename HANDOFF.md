@@ -19,6 +19,12 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 
 - Undo spin (1.2.0): backend action `unspin` deletes the record's latest Plays row (matching id + owner), decrements spins (floor 0) and restores lastPlayed from the previous play. The toast moves inside the open <dialog>, because the top layer sits above any z-index.
 
+- Add methods (1.3.0), decided with Mat 2026-11-29: barcode scan, catalog # search, Discogs collection import, CSV/list import, quick-add mode. Photo-of-cover identification was considered and rejected (no vision API on a static Pages site).
+- Barcode scanner: `vendor/zxing.min.js` (@zxing/library 0.21.3, MIT, see vendor/zxing-LICENSE), lazy-loaded on first scan. Do NOT use ZXing's BrowserMultiFormatReader video helpers (decodeFromConstraints / decode(video)): in 0.21.x they invert every video frame, so normal barcodes never decode, and the continuous loop dies on the first non-NotFound error. app.js runs its own getUserMedia + requestAnimation-style loop: draw the frame to our canvas, then `decodeBitmap(new BinaryBitmap(new HybridBinarizer(new HTMLCanvasElementLuminanceSource(canvas, invert))))`, with invert on alternate frames. A code needs 2 matching reads, and the just-scanned code is ignored for 4 s after the scanner reopens.
+- Backend 1.3.0 actions: `discogsSearch` with `mode` 'q' | 'barcode' (retries the UPC-A/EAN-13 variant when empty) | 'catno' | 'fields' ({artist,title,catno}); `discogsCollection` (100/page, vinyl only, maps notes field_id 1/2/3 to media/sleeve/notes); `bulkAdd` (≤200, one setValues). `refreshValue` now also fills empty cover/tracklist/year/label/catno/country/format, never overwriting typed values.
+- Client throttles Discogs calls to ~1/sec (limit 60/min per token) and waits 30 s and retries once on "busy". Collection import caps at 30 pages (3,000 records).
+- Toasts move inside the open <dialog> (showModal/closeModal/'close' event), so Undo stays tappable over the scanner.
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.
@@ -27,8 +33,8 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 ## Tests
 - `node tests/backend.test.js`: 21 tests, Code.gs in a vm with in-memory Sheet/Properties/UrlFetch mocks.
 - `python3 tests/ui_test.py`: Playwright (channel="chromium") with a fake API, desktop + mobile flows, screenshots in tests/shots/ (gitignored).
+- `python3 tests/ui_add_test.py`: the 1.3.0 add methods. Generates a real EAN-13 image and feeds it to Chromium as a fake camera (--use-file-for-fake-video-capture), so the scanner is tested end to end. Needs `pip install python-barcode pillow` and ffmpeg.
 
 ## Open items
 - [x] Repo, Pages, Sheet + script, web app deployed (Execute as mathew.t.graham@gmail.com, Anyone). Deployment description "Vinyl Vault 1.0.0". Future code updates: Manage deployments > edit > New version, never New deployment.
-- [ ] Ideas not built yet: wishlists, barcode scanning, bulk "refresh all values", Discogs collection import, play-history view per record.
-- Discogs rate limit is 60 req/min per token. Bulk value refresh would need throttling.
+- [ ] Ideas not built yet: wishlists, play-history view per record, family "what's spinning" feed.

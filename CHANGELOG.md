@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-11-29
+- Scan a barcode with your phone camera to find the exact pressing.
+- Catalog # search for older records with no barcode (use the number on the spine or label).
+- Quick-add mode for cataloging a stack: set a default shelf and grades once, tap a result to add it instantly. A unique barcode match adds itself, and the scanner reopens for the next record. Every add has an Undo.
+- Import a whole Discogs collection by username (public collections), with condition grades and notes.
+- Import a list or CSV (paste or upload), including Discogs collection exports. Rows are matched to Discogs, and you review and pick before importing.
+- After an import, covers, tracklists and values fill in automatically in the background with a progress bar.
+- New "More…" menu in My Crate: fill in missing details, update all values, export CSV, invite family.
+
 ## 1.2.0 — 2026-11-28
 - Undo a spin: after tapping "Spin it," an Undo button appears for 10 seconds.
 - Fixed: messages (including errors) were hidden behind an open record.

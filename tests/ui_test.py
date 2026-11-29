@@ -180,7 +180,7 @@ def main():
                 # Add via Discogs
                 page.click('#tabs >> text=+ Add')
                 page.fill('input[type=search]', 'mastodon')
-                page.click('button:has-text("Search")')
+                page.click('form button[type=submit]')
                 page.wait_for_selector('.result')
                 check('Owned by you' in page.inner_text('.results'), 'search result flags a record you own')
                 page.wait_for_timeout(300)
@@ -232,7 +232,8 @@ def main():
         pg.reload()
         pg.wait_for_selector('.card')
         check(pg.locator('.card').count() == 2, 'stays signed in after reload (no passcode prompt)')
-        pg.click('text=Invite family')
+        pg.click('text=More…')
+        pg.click('.menu-item:has-text("Invite family")')
         pg.wait_for_selector('dialog[open] input[aria-label="Invite link"]')
         link = pg.input_value('input[aria-label="Invite link"]')
         check(link.endswith('/?code=' + CODE), 'invite modal builds the magic link')

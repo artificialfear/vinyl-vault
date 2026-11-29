@@ -14,7 +14,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.2.0';
+var VV_VERSION = '1.3.0';
 
 var SHEETS = {
   records: {
@@ -80,6 +80,8 @@ function handle_(req) {
       return withLock_(function () { return addMember_(req.name); });
     case 'add':
       return withLock_(function () { return addRecord_(req.owner, req.record); });
+    case 'bulkAdd':
+      return withLock_(function () { return bulkAdd_(req.owner, req.records); });
     case 'update':
       return withLock_(function () { return updateRecord_(req.owner, req.id, req.record); });
     case 'delete':
@@ -89,7 +91,9 @@ function handle_(req) {
     case 'unspin':
       return withLock_(function () { return unspinRecord_(req.owner, req.id); });
     case 'discogsSearch':
-      return { ok: true, results: discogsSearch_(req.q) };
+      return { ok: true, results: discogsSearch_(req.q, req.mode, req.fields) };
+    case 'discogsCollection':
+      return discogsCollection_(req.username, req.page);
     case 'discogsRelease':
       return { ok: true, release: discogsRelease_(req.discogsId) };
     case 'refreshValue':
@@ -232,6 +236,34 @@ function addRecord_(owner, input) {
   return { ok: true, record: normalizeRecord_(row) };
 }
 
+var MAX_BULK = 200;
+
+/** Add many records in one write (imports). Rows missing artist/title are skipped and reported. */
+function bulkAdd_(owner, inputs) {
+  owner = requireMember_(owner);
+  if (!Array.isArray(inputs) || !inputs.length) throw new Error('Nothing to import.');
+  if (inputs.length > MAX_BULK) throw new Error('Import at most ' + MAX_BULK + ' records at a time.');
+  var headers = SHEETS.records.headers;
+  var now = nowIso_();
+  var added = [];
+  var skipped = 0;
+  var rows = [];
+  inputs.forEach(function (input) {
+    var rec;
+    try { rec = sanitizeRecord_(input); } catch (e) { skipped++; return; }
+    if (!rec.artist || !rec.title) { skipped++; return; }
+    var row = { id: Utilities.getUuid(), owner: owner, spins: 0, lastPlayed: '', addedAt: now, updatedAt: now };
+    Object.keys(rec).forEach(function (k) { row[k] = rec[k]; });
+    rows.push(headers.map(function (h) { return row[h] === undefined ? '' : row[h]; }));
+    added.push(normalizeRecord_(row));
+  });
+  if (rows.length) {
+    var sh = sheet_('records');
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, headers.length).setValues(rows);
+  }
+  return { ok: true, records: added, skipped: skipped };
+}
+
 function updateRecord_(owner, id, input) {
   owner = requireMember_(owner);
   var found = findRecordRow_(id);
@@ -339,16 +371,47 @@ function discogsFetch_(path) {
   return JSON.parse(res.getContentText());
 }
 
-function discogsSearch_(q) {
-  q = cleanText_(q, 120);
-  if (!q) return [];
-  var data = discogsFetch_('/database/search?type=release&format=Vinyl&per_page=25&q=' + encodeURIComponent(q));
+/**
+ * mode: 'q' (default, free text), 'barcode', 'catno', or 'fields' (artist / title / catno / year, for list imports).
+ */
+function discogsSearch_(q, mode, fields) {
+  var params = ['type=release', 'format=Vinyl', 'per_page=' + (mode === 'fields' ? 5 : 25)];
+  if (mode === 'barcode') {
+    var digits = String(q || '').replace(/\D/g, '');
+    if (digits.length < 8) throw new Error('That barcode looks too short. Check the numbers under the bars.');
+    params.push('barcode=' + digits);
+  } else if (mode === 'catno') {
+    var cat = cleanText_(q, 60);
+    if (!cat) return [];
+    params.push('catno=' + encodeURIComponent(cat));
+  } else if (mode === 'fields') {
+    fields = fields || {};
+    var artist = cleanText_(fields.artist, 120), title = cleanText_(fields.title, 120);
+    if (!artist && !title) return [];
+    if (artist) params.push('artist=' + encodeURIComponent(artist));
+    if (title) params.push('release_title=' + encodeURIComponent(title));
+    var fc = cleanText_(fields.catno, 60);
+    if (fc) params.push('catno=' + encodeURIComponent(fc));
+  } else {
+    q = cleanText_(q, 120);
+    if (!q) return [];
+    params.push('q=' + encodeURIComponent(q));
+  }
+  var data = discogsFetch_('/database/search?' + params.join('&'));
+  if (mode === 'barcode' && !(data.results || []).length) {
+    // UPC-A (12 digits) and EAN-13 (same code with a leading 0) are the same product; Discogs may store either.
+    var alt = digits.length === 12 ? '0' + digits : (digits.length === 13 && digits.charAt(0) === '0' ? digits.slice(1) : '');
+    if (alt) data = discogsFetch_('/database/search?' + params.join('&').replace('barcode=' + digits, 'barcode=' + alt));
+  }
   return (data.results || []).map(function (r) {
+    var parts = splitDiscogsTitle_(r.title);
     return {
       discogsId: String(r.id),
       title: String(r.title || ''),
+      artist: parts.artist,
+      album: parts.album,
       year: r.year ? String(r.year) : '',
-      label: (r.label && r.label[0]) || '',
+      label: stripDiscogsNum_((r.label && r.label[0]) || ''),
       catno: r.catno || '',
       country: r.country || '',
       format: (r.format || []).join(', '),
@@ -356,6 +419,71 @@ function discogsSearch_(q) {
       cover: r.cover_image || ''
     };
   });
+}
+
+/** Search results title is "Artist - Album". */
+function splitDiscogsTitle_(t) {
+  t = String(t || '');
+  var i = t.indexOf(' - ');
+  if (i < 0) return { artist: '', album: t };
+  return { artist: stripDiscogsNum_(t.slice(0, i).replace(/\*$/, '')), album: t.slice(i + 3) };
+}
+
+var DISCOGS_GRADES = [
+  [/\bnear mint\b|\(nm|\bm-/i, 'NM'], [/\bmint\b|\(m\)/i, 'M'], [/very good plus|vg\+/i, 'VG+'], [/very good|\(vg\)/i, 'VG'],
+  [/good plus|g\+/i, 'G+'], [/\bgood\b|\(g\)/i, 'G'], [/\bfair\b|\(f\)/i, 'F'], [/\bpoor\b|\(p\)/i, 'P'],
+  [/generic/i, 'Generic'], [/no cover/i, 'No Cover'], [/sealed/i, 'Sealed']
+];
+
+function discogsGrade_(s) {
+  s = String(s || '');
+  for (var i = 0; i < DISCOGS_GRADES.length; i++) if (DISCOGS_GRADES[i][0].test(s)) return DISCOGS_GRADES[i][1];
+  return '';
+}
+
+/** One page (100) of a public Discogs collection, mapped to Vinyl Vault records. Vinyl only. */
+function discogsCollection_(username, page) {
+  username = String(username || '').trim().replace(/^.*discogs\.com\/(user\/)?/i, '').replace(/\/.*$/, '');
+  if (!/^[\w.\-]{1,60}$/.test(username)) throw new Error('Enter a Discogs username.');
+  page = Math.max(1, Math.min(200, parseInt(page, 10) || 1));
+  var data;
+  try {
+    data = discogsFetch_('/users/' + encodeURIComponent(username) + '/collection/folders/0/releases?per_page=100&sort=artist&page=' + page);
+  } catch (e) {
+    if (/\((401|403)\)|could not find/i.test(e.message)) {
+      throw new Error('Could not open that collection. Check the username, and make sure their collection is public in Discogs settings (or use a Discogs CSV export instead).');
+    }
+    throw e;
+  }
+  var items = [];
+  var nonVinyl = 0;
+  (data.releases || []).forEach(function (it) {
+    var b = it.basic_information || {};
+    var isVinyl = (b.formats || []).some(function (f) { return /vinyl/i.test(f.name || ''); });
+    if (!isVinyl) { nonVinyl++; return; }
+    var label = (b.labels && b.labels[0]) || {};
+    var notes = {};
+    (it.notes || []).forEach(function (n) { notes[n.field_id] = n.value; });
+    items.push({
+      discogsId: String(b.id || it.id),
+      artist: (b.artists || []).map(function (a, i, arr) {
+        return stripDiscogsNum_(a.anv || a.name) + (i < arr.length - 1 ? ' ' + (a.join && a.join !== ',' ? a.join + ' ' : '& ') : '');
+      }).join('').replace(/\s+/g, ' ').trim(),
+      title: b.title || '',
+      year: b.year ? String(b.year) : '',
+      label: stripDiscogsNum_(label.name || ''),
+      catno: label.catno || '',
+      format: (b.formats || []).map(function (f) {
+        return [f.qty && f.qty !== '1' ? f.qty + '×' : '', f.name || '', (f.descriptions || []).join(', '), f.text || ''].filter(String).join(' ').trim();
+      }).join('; '),
+      coverUrl: b.cover_image || '',
+      mediaGrade: discogsGrade_(notes[1]),
+      sleeveGrade: discogsGrade_(notes[2]),
+      notes: notes[3] ? String(notes[3]) : ''
+    });
+  });
+  var pg = data.pagination || {};
+  return { ok: true, items: items, nonVinyl: nonVinyl, page: pg.page || page, pages: pg.pages || 1, total: pg.items || items.length };
 }
 
 function discogsRelease_(id) {
@@ -402,6 +530,10 @@ function refreshValue_(owner, id) {
     var fresh = findRecordRow_(id);
     var rec = fresh.record;
     if (rel.lowestPrice !== '') rec.estValue = rel.lowestPrice;
+    // Fill gaps left by imports, never overwrite what the owner typed.
+    ['coverUrl', 'tracklist', 'year', 'label', 'catno', 'country', 'format'].forEach(function (f) {
+      if (!rec[f] && rel[f]) rec[f] = f === 'tracklist' ? cleanTracklist_(rel[f]) : (f === 'coverUrl' ? rel[f] : cleanText_(rel[f], 300));
+    });
     rec.valueUpdated = nowIso_();
     rec.updatedAt = rec.valueUpdated;
     writeRecordRow_(fresh.rowIndex, rec);
