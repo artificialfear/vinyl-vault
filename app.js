@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.11.0';
+  var APP_VERSION = '1.11.1';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -97,7 +97,16 @@
     }
     t.className = 'show' + (isError ? ' error' : '');
     clearTimeout(toast._t);
-    toast._t = setTimeout(function () { t.className = ''; }, action ? 10000 : (isError ? 4500 : 2500));
+    // Shown at the top so it never covers the list; Undo toasts last 6s (were 10s at the bottom — Mat, 2026-11-29).
+    toast._t = setTimeout(function () { t.className = ''; }, action ? 6000 : (isError ? 4500 : 2500));
+    if (!toast._wired) {
+      toast._wired = true;
+      // Tap the message (not its button) or flick it up to dismiss early.
+      var y0 = null;
+      t.addEventListener('click', function (e) { if (!e.target.closest('.toast-btn')) { clearTimeout(toast._t); t.className = ''; } });
+      t.addEventListener('pointerdown', function (e) { y0 = e.clientY; });
+      t.addEventListener('pointerup', function (e) { if (y0 !== null && y0 - e.clientY > 20) { clearTimeout(toast._t); t.className = ''; } y0 = null; });
+    }
   }
 
   function money(n) {

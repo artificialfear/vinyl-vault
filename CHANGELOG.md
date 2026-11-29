@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.11.1 — 2026-11-29
+- Pop-up messages (like "Added: …  UNDO") now appear at the top of the screen instead of covering the bottom of your list.
+- Pop-ups with an Undo button disappear after 6 seconds instead of 10.
+- Tap a pop-up's message, or flick it up, to dismiss it early. Its Undo button still works as before.
+
 ## 1.11.0 — 2026-11-29
 - Tap the cover in a record's details (look for the small ⤢ badge) to see it full screen.
 - Pinch or double-tap to zoom in (up to 5×), and drag to look around while zoomed. On a computer, scroll or double-click to zoom.
