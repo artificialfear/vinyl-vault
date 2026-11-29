@@ -101,7 +101,7 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 ## Open items
 - [x] Repo, Pages, Sheet + script, web app deployed (Execute as mathew.t.graham@gmail.com, Anyone). Deployment description "Vinyl Vault 1.0.0". Future code updates: Manage deployments > edit > New version, never New deployment.
 - [x] Backend 1.5.0 deployed 2026-11-29 as Version 5 of the existing deployment ("Vinyl Vault 1.5.0 backend (cover photo uploads)"). Live code matched 1.4.0 in the repo before replacing. Drive consent was still missing (granular OAuth only asks when Drive is used); 1.5.1 deployed as Version 6, authorizeDrive run from the editor after Mat granted Drive access: "Drive access OK", covers folder created.
-- [ ] Deploy backend 1.6.0 (movies + rarity) as a New version of the existing deployment, after Mat's OK. Until then, adding a movie fails (old backend requires an artist) and rarity never fills in.
-- [ ] Mat/Chris: create a TMDB account + API key and add TMDB_TOKEN in Script Properties (they type it; I never enter secrets).
+- [x] Backend 1.6.0 deployed 2026-11-29 as Version 7 ("Vinyl Vault 1.6.0 backend (movies, TMDB, rarity)") after Mat's OK. Live code matched 1.5.1 in the repo before replacing. The Records header columns are appended on the first request after deploy.
+- [ ] Mat: add TMDB_TOKEN in Script Properties (he has the v4 read token; he enters it himself; I never type secrets). Movie search shows a 'not turned on' notice until then.
 - [ ] Invite Chris (More… → Invite family) once movies work.
 - [ ] Ideas not built yet: fold by artist (offered 2026-11-29, not picked), wishlists, play-history view per record, family "what's spinning" feed.
