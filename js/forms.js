@@ -62,6 +62,7 @@ function openForm(id, data, opts) {
         rec.discogsId = data.discogsId || '';
         rec.tracklist = data.tracklist || '';
         if (data.have !== undefined && data.have !== '') { rec.have = data.have; rec.want = data.want; }
+        if (data.barcode) rec.barcode = data.barcode;
       }
       if (!editing) rec.valueUpdated = data.valueUpdated || '';
       else if (String(rec.estValue) !== String(data.estValue === undefined ? '' : data.estValue)) rec.valueUpdated = new Date().toISOString();

@@ -49,7 +49,7 @@ def main():
             failures.append(msg)
 
     def new_page(browser, vp, theme='dark', reduced=False):
-        ctx = browser.new_context(viewport=vp, reduced_motion='reduce' if reduced else 'no-preference')
+        ctx = browser.new_context(service_workers='block', viewport=vp, reduced_motion='reduce' if reduced else 'no-preference')
         ctx.add_init_script("""if (!sessionStorage.getItem('vv.init')) { sessionStorage.setItem('vv.init', '1');
           localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.theme', JSON.stringify('%s')); }
           (function () { var s = 7; Math.random = function () { s = (s * 16807) %% 2147483647; return (s - 1) / 2147483646; }; })();""" % (CODE, theme))

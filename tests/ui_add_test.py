@@ -98,7 +98,7 @@ def main():
         browser = p.chromium.launch(channel='chromium', args=[
             '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + Y4M])
         base.DB.clear(); base.DB.update(copy.deepcopy(base.PRISTINE))
-        ctx = browser.new_context(viewport={'width': 390, 'height': 844}, permissions=['camera'])
+        ctx = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}, permissions=['camera'])
         ctx.add_init_script("localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat'));" % CODE)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
@@ -175,7 +175,7 @@ def main():
         # ---- Camera handling on a (simulated) multi-lens phone: lens choice, autofocus, zoom, light, lens switch
         print('scanner camera')
         page.click('.switch')  # quick-add off for this part
-        cam_ctx = browser.new_context(viewport={'width': 390, 'height': 844}, permissions=['camera'])
+        cam_ctx = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}, permissions=['camera'])
         cam_ctx.add_init_script("""if (!sessionStorage.getItem('vv.i')) { sessionStorage.setItem('vv.i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.addMethod', JSON.stringify('scan')); }
           window.__camReq = []; window.__constraints = [];
           const md = navigator.mediaDevices, realGUM = md.getUserMedia.bind(md);

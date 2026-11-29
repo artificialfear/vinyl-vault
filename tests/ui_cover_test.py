@@ -91,7 +91,7 @@ def main():
         browser = p.chromium.launch(channel='chromium')
         base.DB.clear(); base.DB.update(copy.deepcopy(base.PRISTINE))
         base.DB['records'].append(base.rec('Mat', 'Local Band', 'Basement Tapes', '2019', coverUrl=''))
-        ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+        ctx = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844})
         ctx.add_init_script("if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.addMethod', JSON.stringify('search')); }" % CODE)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
@@ -244,7 +244,7 @@ def main():
 
         print('phone: Take photo opens the camera')
         base.DB['records'].append(base.rec('Mat', 'Local Band', 'Garage Demos', '2020', coverUrl=''))
-        ctx = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+        ctx = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
         ctx.add_init_script("if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.addMethod', JSON.stringify('search')); }" % CODE)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))

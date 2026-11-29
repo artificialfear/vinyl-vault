@@ -27,7 +27,7 @@ def main():
             failures.append(msg)
 
     def setup(browser, **kw):
-        ctx = browser.new_context(**kw)
+        ctx = browser.new_context(service_workers='block', **kw)
         ctx.add_init_script("window.__vvTest = true; if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.density', JSON.stringify('big')); }" % CODE)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))

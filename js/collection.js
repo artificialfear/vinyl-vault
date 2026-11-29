@@ -38,6 +38,11 @@ function updateTabLabels() {
   });
 }
 
+function offlineBanner() {
+  return h('div', { class: 'offline-banner', role: 'status' }, '📴 No signal. Showing what’s saved on this device. ',
+    h('button', { class: 'btn small', type: 'button', text: 'Check a barcode', onclick: function () { openCheck(); } }));
+}
+
 function mediaSwitch() {
   var counts = { vinyl: 0, movie: 0 };
   state.records.forEach(function (r) { if (r.owner === state.me) counts[mediaOf(r)]++; });

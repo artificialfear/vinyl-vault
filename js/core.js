@@ -3,7 +3,7 @@
  * see HANDOFF.md "Code layout". Never innerHTML with data. */
 'use strict';
 
-var APP_VERSION = '1.12.0';
+var APP_VERSION = '1.13.0';
 var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
 var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
 var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -180,6 +180,7 @@ function loadAll(quiet) {
     state.discogs = !!out.discogs;
     state.tmdb = !!out.tmdb;
     state.loaded = true;
+    state.offline = false;
     store.set('cache', { members: state.members, records: state.records, discogs: state.discogs, tmdb: state.tmdb });
     if (state.me && !state.members.some(function (m) { return m.name === state.me; })) {
       state.me = '';
@@ -187,7 +188,9 @@ function loadAll(quiet) {
     }
     render();
   }).catch(function (err) {
-    if (!quiet) toast(err.message, true);
+    // No signal: keep showing what's saved on this device (1.13.0).
+    if (/reach the server/.test(err.message) || navigator.onLine === false) { state.offline = true; if (!quiet && !state.loaded) toast(err.message, true); }
+    else if (!quiet) toast(err.message, true);
     render();
   });
 }
@@ -234,6 +237,7 @@ function render() {
 
   updateTabLabels();
   document.documentElement.setAttribute('data-media', state.media);
+  if (state.offline) app.appendChild(offlineBanner());
   app.appendChild(mediaSwitch());
   if (state.view === 'mine') app.appendChild(renderMine());
   else if (state.view === 'family') app.appendChild(renderFamily());

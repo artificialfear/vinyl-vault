@@ -39,6 +39,10 @@ function renderAdd() {
       })(),
       h('span', { class: 'switch-track' }), h('span', { text: 'Quick-add' }))));
 
+  wrap.appendChild(h('button', { class: 'check-cta', type: 'button', onclick: function () { openCheck(); } },
+    h('span', { class: 'check-cta-icon', 'aria-hidden': 'true', text: '🔍' }),
+    h('span', null, h('b', { text: 'In a store? Do we own it?' }), h('span', { class: 'small muted', text: ' Scan a barcode to check the family’s ' + L('crates', 'shelves') + ', even with no signal.' }))));
+
   if (A.quick) wrap.appendChild(renderQuickDefaults());
 
   if (lookupsOn()) {
@@ -251,7 +255,9 @@ function releaseToRecord(rel, fallback) {
     coverUrl: rel.coverUrl || (fallback && fallback.cover) || '', tracklist: rel.tracklist,
     estValue: rel.lowestPrice === '' ? '' : rel.lowestPrice,
     valueUpdated: rel.lowestPrice === '' ? '' : new Date().toISOString(),
-    have: rel.have === undefined ? '' : rel.have, want: rel.want === undefined ? '' : rel.want
+    have: rel.have === undefined ? '' : rel.have, want: rel.want === undefined ? '' : rel.want,
+    // Saved so the in-store check can match this exact pressing offline.
+    barcode: rel.barcode || (state.add.lastMode === 'barcode' ? String(state.add.q || '').replace(/\D/g, '') : '')
   };
 }
 
@@ -309,7 +315,9 @@ function loadZxing() {
   return zxingLoading;
 }
 
-function openScanner() {
+/** onCode(text): optional; the in-store check passes one. Without it, a scan looks the barcode up to add it. */
+function openScanner(onCode) {
+  onCode = typeof onCode === 'function' ? onCode : null;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     toast('This browser can’t use the camera here. Type the barcode numbers instead.', true);
     return;
@@ -479,6 +487,7 @@ function openScanner() {
           stop();
           if (navigator.vibrate) navigator.vibrate(60);
           closeModal();
+          if (onCode) { onCode(text); return; }
           state.add.method = 'scan';
           runSearch('barcode', text);
           return;

@@ -103,7 +103,7 @@ def main():
         for label, vp in (('desktop', {'width': 1280, 'height': 860}), ('mobile', {'width': 390, 'height': 844})):
             print(label)
             DB.clear(); DB.update(copy.deepcopy(PRISTINE))
-            ctx = browser.new_context(viewport=vp, device_scale_factor=1)
+            ctx = browser.new_context(service_workers='block', viewport=vp, device_scale_factor=1)
             page = ctx.new_page()
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
@@ -205,7 +205,7 @@ def main():
                 page.click('.card:has-text("Leviathan")')
                 page.click('dialog >> text=Delete')
                 page.click('dialog >> text=Tap again to delete')
-                page.wait_for_selector('text=Record removed')
+                page.wait_for_selector('text=Record deleted')
                 check(page.locator('.card').count() == 4, 'delete removes record')
 
                 # Light theme via the picker
@@ -219,7 +219,7 @@ def main():
         print('magic link')
         DB.clear(); DB.update(copy.deepcopy(PRISTINE))
         def fresh_page():
-            c = browser.new_context(viewport={'width': 390, 'height': 844})
+            c = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844})
             pg = c.new_page()
             pg.on('pageerror', lambda e: errors.append(str(e)))
             pg.route('**/config.js*', lambda r: r.fulfill(content_type='application/javascript', body="window.VV_CONFIG={API_URL:'%s'};" % API))

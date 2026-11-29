@@ -634,3 +634,18 @@ label.btn input[type=file] { display: none; }
 .vh-delta.down { color: var(--danger, #c0392b); }
 .deleted-row { cursor: default; border-bottom: 1px solid var(--line); border-radius: 0; }
 .deleted-row:last-child { border-bottom: 0; }
+
+/* In-store check + offline (1.13.0) */
+.check-cta { display: flex; gap: 12px; align-items: center; width: 100%; margin: 0 0 14px; padding: 12px 14px; border: 1px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.check-cta-icon { font-size: 1.6rem; }
+.check-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; width: 100%; padding: 6px; margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.check-row-main { display: grid; min-width: 0; }
+.check-row-main .r-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.check-owner { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-size: .85rem; white-space: nowrap; }
+.check-product { margin: 0 0 10px; }
+.verdict { margin: 10px 0 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.verdict b { font-size: 1.05rem; }
+.verdict-own { border-color: #2e9d52; background: color-mix(in srgb, #2e9d52 18%, var(--surface)); }
+.verdict-other { border-color: #d9a21b; background: color-mix(in srgb, #d9a21b 16%, var(--surface)); }
+.verdict-none { border-color: var(--accent); }
+.offline-banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: #3a2d0b; color: #ffe6a6; font-weight: 600; font-size: .9rem; }

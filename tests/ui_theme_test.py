@@ -29,7 +29,7 @@ def main():
             failures.append(msg)
 
     def new_page(browser, vp, theme_id=None, reduced=False, last_count=None):
-        ctx = browser.new_context(viewport=vp, reduced_motion='reduce' if reduced else 'no-preference')
+        ctx = browser.new_context(service_workers='block', viewport=vp, reduced_motion='reduce' if reduced else 'no-preference')
         init = "localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat'));" % CODE
         if theme_id:
             init += "if (!sessionStorage.getItem('vv.t')) { localStorage.setItem('vv.theme', JSON.stringify('%s')); sessionStorage.setItem('vv.t', '1'); }" % theme_id

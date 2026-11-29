@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.13.0 — 2026-11-29 (needs backend 1.7.0)
+- **In a store? Do we own it?** + Add → 🔍 (or the button in the offline banner). Scan or type a barcode:
+  - It tells you if you or someone else owns that exact pressing, owns a different pressing, or nobody has it. Nothing gets added unless you tap Add it.
+  - For movies it also says when you'd be upgrading (“Owned as DVD. This one is 4K UHD + Blu-ray: an upgrade.”).
+  - You can also type a title to search everyone’s collection.
+- **Works with no signal.** The app now keeps a copy of itself on your phone, so it opens in a store with bad reception and shows your saved collection. Barcodes are now saved on records (new adds, and existing records as the nightly update reaches them), so the check can match exact pressings offline.
+- **Deleted by mistake?** Deleting now offers Undo, and More… → Recently deleted can bring back anything from the last 30 days.
+- **Weekly backups.** A copy of the whole family Sheet is saved to a “Vinyl Vault Backups” folder in Mat’s Google Drive every week. The last 8 are kept.
+- **Values update themselves.** Every night, Discogs values and rarity refresh automatically. No more running Update all values.
+- **Value over time.** Tap the est. value box (or More… → Value over time) for a chart of your collection’s value week by week, plus which records went up or down the most.
+- Faster on phones: lists and grids load smaller poster/cover images. Full-size images load only in a record’s details and full-screen view.
+- Fixed: spinning or editing a record whose notes started with “=”, “+”, “-” or “@” could make Google Sheets treat that text as a formula.
+
 ## 1.12.0 — 2026-11-29
 - **Movies.** A Vinyl | Movies switch at the top of every tab keeps Blu-rays, 4K discs, DVDs and steelbooks on their own shelf. Each device remembers which one you were on.
   - Posters instead of square covers, in every view (Grid sizes, Crate, Flow, Timeline, Spines).

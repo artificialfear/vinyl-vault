@@ -89,7 +89,7 @@ def main():
 
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='chromium')
-        ctx = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+        ctx = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
         ctx.add_init_script("window.__vvTest = true; if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Chris')); localStorage.setItem('vv.theme', JSON.stringify('dark')); }" % CODE)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
@@ -269,7 +269,7 @@ def main():
         ctx.close()
 
         print('vinyl: value + rarity')
-        ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+        ctx = browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844})
         ctx.add_init_script("if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i','1'); localStorage.setItem('vv.code', JSON.stringify('%s')); localStorage.setItem('vv.me', JSON.stringify('Mat')); localStorage.setItem('vv.sortMine', JSON.stringify('rare')); }" % CODE)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))

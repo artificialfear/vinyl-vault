@@ -17,6 +17,13 @@ window.addEventListener('resize', function () { clearTimeout(resizeT); resizeT =
 
 window.VinylVault = { version: APP_VERSION };
 
+// Offline support (1.13.0): sw.js keeps a copy of the app so it opens with no signal. Online it always fetches fresh files first.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
+  window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* offline mode just won't be available */ }); });
+}
+window.addEventListener('online', function () { if (state.code && state.offline) loadAll(true); });
+window.addEventListener('offline', function () { if (state.loaded && !state.offline) { state.offline = true; render(); } });
+
 // Boot: show cached data instantly, then refresh from the Sheet.
 if (API_URL && state.code) {
   var cache = store.get('cache', null);

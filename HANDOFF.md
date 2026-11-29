@@ -89,13 +89,22 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - Rarity (vinyl): have/want from Discogs release community stats, saved by refreshValue (and passed through on add). isRare = have < 250, or want/have ≥ 3 with have < 1500. Sort 'rare' = fewest owners first; unrated last. Value/Rarest sorts show the figure on cards (sortFigure).
 - Tests: tests/ui_movies_test.py (full movie flow + rarity), backend movie tests (migration, validation, TMDB, UPC, parsing, have/want).
 
+## 1.13.0 app / 1.7.0 backend (Mat 2026-11-29: build #2 lighter images, #3 in-store check + offline, #5 automatic values + value history, #7 safety net, and split the code)
+- Images: imgUrl(url, size) in collection.js. TMDB /t/p/wNNN/ → w154 (xs) / w342 (sm) / w500 (md); Drive thumbnail sz=w200/w400/w600; Discogs URLs are signed, so they're left alone. coverEl(url, size) defaults to md; details use 'full' (zoom reads that img's src).
+- Safety net: deleteRecord_ appends the row to a Deleted tab (deletedAt + Records columns) and removes it from Records; actions deleted/restore (owner only, same id back); purgeDeleted_ (nightly) drops rows >30 days and only then trashes an uploaded cover that no live record uses. Weekly backupSheet_: makeCopy of the spreadsheet into "Vinyl Vault Backups" (BACKUPS_FOLDER_ID), newest 8 kept. Deleted/History/Values tabs are created on first use (AUTO_TABS in sheet_). Frontend: delete toast Undo → restoreRecord(); More… → Recently deleted (js/history.js).
+- Nightly job: installTriggers() (run once from the editor; needs the "run when you're not present" permission) → nightlyJob ~3 am daily. It purges, takes the weekly snapshot (History: date/owner/media/count/value; Values: date/recordId/estValue) and backup when >6.5 days since the last, then refreshes vinyl with discogsId whose valueUpdated is >6 days old, oldest first, 1.1 s apart, stopping at 4.5 min or on a Discogs 429. applyRelease_ is shared with refreshValue_ and now also fills barcode (Discogs identifiers). NIGHTLY_STATUS property → ping/list/history `nightly`. historyFor_ compares each record with the latest snapshot ≥28 days old (else the oldest). UI: tap the est. value stat or More… → Value over time (SVG chart built with createElementNS).
+- Formula-guard fix: writeRecordRow_ now applies escapeForSheet_ to every value. Before, spin/update/refresh rewrote rows with unescaped text, so a note starting with = could become a live formula.
+- In-store check (js/check.js): openCheck() → scan (openScanner(checkBarcode)) or type. checkBarcode: exact = records whose barcode matches ignoring leading zeros (works offline), then online: vinyl discogsSearch(barcode) → same discogsId = exact, same artist+album = other pressing; movies upcLookup → same tmdbId = other edition, with a format-upgrade note. Offline: only saved barcodes, says "No saved match" (never a false "nobody has it"). Barcodes saved on adds (rel.barcode or the scanned digits) and by the nightly refresh.
+- Offline: sw.js (registered from main.js on https/localhost) precaches the page, stamped js/css/config, zxing, fonts and icons; same-origin GETs are network-first with cache fallback (4 s timeout); cross-origin (API, images) is never intercepted. stamp.py writes the PRECACHE list + cache version into sw.js. state.offline + offlineBanner(); 'online' event reloads. IMPORTANT for tests: every UI test except ui_store_test creates contexts with service_workers='block', because a service worker would fetch the real config.js (live API) past page.route. ui_store_test serves a temp copy with a test config.js.
+- Tests: backend 52 (soft delete/restore/purge, triggers, nightly order/budget/429, snapshot/backup rotation, history, formula guard); tests/ui_safety_test.py, tests/ui_store_test.py (check + offline), tests/structure_test.py.
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.
 - The UI builds all data into the DOM with textContent. Cover URLs must be https.
 
 ## Tests
-- `node tests/backend.test.js`: 44 tests, Code.gs in a vm with in-memory Sheet/Properties/UrlFetch mocks.
+- `node tests/backend.test.js`: 52 tests, Code.gs in a vm with in-memory Sheet/Properties/UrlFetch mocks.
 - `python3 tests/ui_test.py`: Playwright (channel="chromium") with a fake API, desktop + mobile flows, screenshots in tests/shots/ (gitignored).
 - `python3 tests/ui_add_test.py`: the 1.3.0 add methods. Generates a real EAN-13 image and feeds it to Chromium as a fake camera (--use-file-for-fake-video-capture), so the scanner is tested end to end. Needs `pip install python-barcode pillow` and ffmpeg.
 
@@ -104,5 +113,5 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - [x] Backend 1.5.0 deployed 2026-11-29 as Version 5 of the existing deployment ("Vinyl Vault 1.5.0 backend (cover photo uploads)"). Live code matched 1.4.0 in the repo before replacing. Drive consent was still missing (granular OAuth only asks when Drive is used); 1.5.1 deployed as Version 6, authorizeDrive run from the editor after Mat granted Drive access: "Drive access OK", covers folder created.
 - [x] Backend 1.6.0 deployed 2026-11-29 as Version 7 ("Vinyl Vault 1.6.0 backend (movies, TMDB, rarity)") after Mat's OK. Live code matched 1.5.1 in the repo before replacing. The Records header columns are appended on the first request after deploy.
 - [ ] Mat: add TMDB_TOKEN in Script Properties (he has the v4 read token; he enters it himself; I never type secrets). Movie search shows a 'not turned on' notice until then.
-- [ ] Invite Chris (More… → Invite family) once movies work.
-- [ ] Ideas not built yet: fold by artist (offered 2026-11-29, not picked), wishlists, play-history view per record, family "what's spinning" feed.
+- [ ] Deploy backend 1.7.0 as a New version (after Mat's OK), then run installTriggers once from the editor; Mat approves the new permission. Until then: Undo/Recently deleted/Value over time show "Unknown action" and deletes are permanent.
+- [ ] Ideas not built yet: wishlist/upgrade list (decide whether Instagift owns wishlists), loans, fold by artist (offered 2026-11-29, not picked), wishlists, play-history view per record, family "what's spinning" feed.
