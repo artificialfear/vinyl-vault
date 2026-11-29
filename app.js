@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.5.0';
+  var APP_VERSION = '1.5.1';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -349,12 +349,11 @@
     var mine = myRecords();
     var wrap = h('div');
 
-    var spins = 0, paid = 0, value = 0;
-    mine.forEach(function (r) { spins += Number(r.spins) || 0; paid += Number(r.pricePaid) || 0; value += Number(r.estValue) || 0; });
-    wrap.appendChild(h('div', { class: 'stats' },
+    var value = 0;
+    mine.forEach(function (r) { value += Number(r.estValue) || 0; });
+    // One row only: record count + estimated value (Mat, 2026-11-29). Spins show on cards; price paid in each record's details.
+    wrap.appendChild(h('div', { class: 'stats stats-2' },
       stat(counterEl(mine.length), mine.length === 1 ? T('countLabel').replace(/s(\b| )/, '$1') : T('countLabel'), 'stat-count'),
-      stat(spins, 'total spins', 'stat-spins'),
-      stat(moneyShort(paid), 'paid', 'stat-paid'),
       stat(moneyShort(value), 'est. value', 'stat-value')));
 
     var shelves = uniqueShelves(mine);

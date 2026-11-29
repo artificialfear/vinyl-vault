@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1 — 2026-11-29
+- My Crate shows just two stats, record count and estimated value, in one row. Spin counts are still on each record, and price paid is in each record's details.
+
 ## 1.5.0 — 2026-11-29
 - New app icon (VHS case with a record) for the browser tab and the phone home screen.
 - Texting the invite link now shows a synthwave "Vinyl Vault" preview picture.
