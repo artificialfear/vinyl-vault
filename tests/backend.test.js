@@ -68,9 +68,34 @@ function makeEnv(props) {
   const fetchLog = [];
   const ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }) },
+    DriveApp: (function () {
+      let n = 0;
+      const folders = {}, files = {};
+      function iter(list) { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; }
+      const api = {
+        Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { VIEW: 'VIEW' },
+        _folders: folders, _files: files,
+        createFolder(name) {
+          const id = 'folder' + (++n);
+          const folder = folders[id] = { name, trashed: false, getId: () => id, isTrashed: () => folder.trashed,
+            createFile(blob) {
+              const fid = 'file' + (++n);
+              const file = files[fid] = { blob, sharing: null, trashed: false, parent: folder, getId: () => fid,
+                setSharing(a, p) { file.sharing = a + ':' + p; return file; }, setTrashed(t) { file.trashed = t; return file; },
+                getParents: () => iter([folder]) };
+              return file;
+            } };
+          return folder;
+        },
+        getFolderById(id) { if (!folders[id]) throw new Error('No folder'); return folders[id]; },
+        getFileById(id) { if (!files[id]) throw new Error('No file'); return files[id]; },
+        _addStrayFile(id) { const f = files[id] = { trashed: false, getId: () => id, setTrashed(t) { f.trashed = t; }, getParents: () => iter([{ getId: () => 'someOtherFolder' }]) }; return f; }
+      };
+      return api;
+    })(),
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
-    Utilities: { getUuid: () => crypto.randomUUID() },
+    Utilities: { getUuid: () => crypto.randomUUID(), base64Decode: b => Array.from(Buffer.from(b, 'base64')), newBlob: (bytes, mime, name) => ({ bytes, mime, name }) },
     ContentService: {
       MimeType: { JSON: 'json' },
       createTextOutput(s) { return { _s: s, setMimeType() { return this; }, getContent() { return this._s; } }; }
@@ -441,6 +466,57 @@ test('refreshValue fills empty details but keeps typed ones', () => {
   assert.strictEqual(r.coverUrl, 'https://i.discogs.com/a.jpg');
   assert.strictEqual(JSON.parse(r.tracklist)[0].title, 'Stinkfist');
   assert.strictEqual(r.estValue, 50);
+});
+
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('uploadCover saves to a covers folder, shares by link, returns a viewable URL', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const out = call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/png', data: 'data:image/png;base64,' + PNG_1PX });
+  assert.ok(out.ok, out.error);
+  const m = out.url.match(/^https:\/\/drive\.google\.com\/thumbnail\?id=(file\d+)&sz=w1000$/);
+  assert.ok(m, out.url);
+  const file = ctx.DriveApp._files[m[1]];
+  assert.strictEqual(file.sharing, 'ANYONE_WITH_LINK:VIEW');
+  assert.strictEqual(file.parent.name, 'Vinyl Vault Covers');
+  assert.strictEqual(file.blob.mime, 'image/png');
+  assert.match(file.blob.name, /^Mat-\d+\.png$/);
+  // second upload reuses the same folder
+  const out2 = call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/jpeg', data: PNG_1PX });
+  const f2 = ctx.DriveApp._files[out2.url.match(/id=(file\d+)/)[1]];
+  assert.strictEqual(f2.parent, file.parent);
+  assert.strictEqual(Object.keys(ctx.DriveApp._folders).length, 1);
+});
+
+test('uploadCover rejects bad input', () => {
+  const ctx = withMembers(env(), 'Mat');
+  assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/gif', data: PNG_1PX }).error, /JPEG, PNG or WebP/);
+  assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/jpeg', data: 'not base64!!' }).error, /could not be read/);
+  assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/jpeg', data: 'A'.repeat(2200000) }).error, /too big/);
+  assert.match(call(ctx, { code: CODE, action: 'uploadCover', owner: 'Stranger', mime: 'image/jpeg', data: PNG_1PX }).error, /Pick your name/);
+});
+
+test('replacing or deleting trashes the old uploaded photo, never other files', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const up = u => call(ctx, { code: CODE, action: 'uploadCover', owner: 'Mat', mime: 'image/png', data: PNG_1PX }).url;
+  const fileOf = url => ctx.DriveApp._files[url.match(/id=(file\d+)/)[1]];
+  const a = up(), b = up();
+  const id = addRec(ctx, 'Mat', { artist: 'A', title: 'Photo', coverUrl: a }).record.id;
+  call(ctx, { code: CODE, action: 'update', owner: 'Mat', id, record: { coverUrl: b } });
+  assert.strictEqual(fileOf(a).trashed, true, 'old photo trashed on replace');
+  assert.strictEqual(fileOf(b).trashed, false);
+  call(ctx, { code: CODE, action: 'update', owner: 'Mat', id, record: { shelf: 'X' } });
+  assert.strictEqual(fileOf(b).trashed, false, 'unrelated edit keeps the photo');
+  call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id });
+  assert.strictEqual(fileOf(b).trashed, true, 'photo trashed with the record');
+  // A Drive file outside the covers folder is never touched, even if a record points at it.
+  const stray = ctx.DriveApp._addStrayFile('strayFile');
+  const id2 = addRec(ctx, 'Mat', { artist: 'B', title: 'Linked', coverUrl: 'https://drive.google.com/thumbnail?id=strayFile&sz=w1000' }).record.id;
+  call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id: id2 });
+  assert.strictEqual(stray.trashed, false);
+  // Discogs covers are not Drive files: nothing to trash, no error.
+  const id3 = addRec(ctx, 'Mat', { artist: 'C', title: 'Discogs', coverUrl: 'https://i.discogs.com/x.jpg' }).record.id;
+  assert.ok(call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id: id3 }).ok);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

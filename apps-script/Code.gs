@@ -7,6 +7,7 @@
  * Script Properties (Project Settings > Script Properties):
  *   FAMILY_CODE    – shared family passcode (required)
  *   DISCOGS_TOKEN  – Discogs personal access token (optional; enables search/value lookups)
+ *   COVERS_FOLDER_ID – set automatically: the Drive folder holding uploaded cover photos
  *
  * Sheets (created by setup()):
  *   Records – one row per record, owned by one family member
@@ -14,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.4.0';
+var VV_VERSION = '1.5.0';
 
 var SHEETS = {
   records: {
@@ -84,6 +85,8 @@ function handle_(req) {
       return withLock_(function () { return bulkAdd_(req.owner, req.records); });
     case 'update':
       return withLock_(function () { return updateRecord_(req.owner, req.id, req.record); });
+    case 'uploadCover':
+      return uploadCover_(req.owner, req.data, req.mime);
     case 'delete':
       return withLock_(function () { return deleteRecord_(req.owner, req.id); });
     case 'spin':
@@ -277,6 +280,7 @@ function updateRecord_(owner, id, input) {
   if (!merged.artist || !merged.title) throw new Error('Artist and title are required.');
   merged.updatedAt = nowIso_();
   writeRecordRow_(found.rowIndex, merged);
+  if (found.record.coverUrl && found.record.coverUrl !== merged.coverUrl) trashOwnCover_(found.record.coverUrl);
   return { ok: true, record: normalizeRecord_(merged) };
 }
 
@@ -285,7 +289,55 @@ function deleteRecord_(owner, id) {
   var found = findRecordRow_(id);
   if (found.record.owner !== owner) throw new Error('You can only delete your own records.');
   sheet_('records').deleteRow(found.rowIndex);
+  trashOwnCover_(found.record.coverUrl);
   return { ok: true, id: id };
+}
+
+/* ------------------------------------------------------------------ */
+/* Cover photos (uploaded by the family, stored in Mat's Drive)         */
+/* ------------------------------------------------------------------ */
+
+var MAX_COVER_BYTES = 1.5 * 1024 * 1024;
+var COVER_URL_RE = /^https:\/\/drive\.google\.com\/thumbnail\?id=([\w-]+)/;
+
+function coversFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('COVERS_FOLDER_ID');
+  if (id) {
+    try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* deleted: make a new one */ }
+  }
+  var folder = DriveApp.createFolder('Vinyl Vault Covers');
+  props.setProperty('COVERS_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+/** Save a cover photo (already resized/cropped on the phone) and return a URL any viewer can load. */
+function uploadCover_(owner, data, mime) {
+  owner = requireMember_(owner);
+  mime = String(mime || '');
+  if (['image/jpeg', 'image/png', 'image/webp'].indexOf(mime) < 0) throw new Error('Photos must be JPEG, PNG or WebP.');
+  var b64 = String(data || '').replace(/^data:[^,]*,/, '');
+  if (!b64 || !/^[A-Za-z0-9+\/=]+$/.test(b64)) throw new Error('That photo could not be read.');
+  if (b64.length * 0.75 > MAX_COVER_BYTES) throw new Error('That photo is too big. Try a smaller one.');
+  var ext = mime === 'image/png' ? 'png' : (mime === 'image/webp' ? 'webp' : 'jpg');
+  var name = owner.replace(/[^\w-]+/g, '_') + '-' + new Date().getTime() + '.' + ext;
+  var file = coversFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(b64), mime, name));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return { ok: true, url: 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1000' };
+}
+
+/** Trash an uploaded cover that is no longer used. Only ever touches files inside the covers folder. */
+function trashOwnCover_(url) {
+  var m = String(url || '').match(COVER_URL_RE);
+  if (!m) return;
+  var folderId = PropertiesService.getScriptProperties().getProperty('COVERS_FOLDER_ID');
+  if (!folderId) return;
+  try {
+    var file = DriveApp.getFileById(m[1]);
+    var parents = file.getParents(), inFolder = false;
+    while (parents.hasNext()) { if (parents.next().getId() === folderId) inFolder = true; }
+    if (inFolder) file.setTrashed(true);
+  } catch (e) { /* already gone or not ours */ }
 }
 
 function spinRecord_(owner, id) {

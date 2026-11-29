@@ -51,6 +51,12 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - Glitch transitions removed entirely (glitch(), body.glitching, @keyframes vhs-glitch). VHS keeps its ambient scanlines, noise and tracking line. Don't re-add click-triggered glitches.
   - Scanner camera: startCamera(deviceId) asks for 1920x1080; rankCams prefers the main rear lens (penalizes ultra/tele/depth/macro/front; boosts iOS "Triple"/"Dual Wide" and Android "camera2 0"); chosen lens saved in vv.scanCam. It applies focusMode continuous + zoom (default 2x, vv.scanZoom, max 4) through getCapabilities/applyConstraints where supported (Android Chrome); iOS Safari ignores them. Tap the video = pointsOfInterest + single-shot, then continuous. Light button when caps.torch. Decoding reads a center crop (x 4–96%, y 15–85%) of the frame. .scan-guide is pointer-events:none (it was swallowing tap-to-focus).
   - Tests: ui_add_test simulates a 3-camera phone (stubbed enumerateDevices/getUserMedia/getCapabilities/applyConstraints).
+- Cover photos (1.8.0, Mat 2026-11-29: for records Discogs doesn't have):
+  - The client crops a square on a canvas (drag/zoom/rotate), then exports a 900×900 JPEG at q≈0.86 (steps down if >1.4 MB of data URL). It uploads only on Save (cover.commit()), so Cancel never leaves files.
+  - Backend `uploadCover` {owner, mime, data}: JPEG/PNG/WebP only, ≤1.5 MB. Saved in the Drive folder "Vinyl Vault Covers" (id in Script Property COVERS_FOLDER_ID, recreated if deleted), shared ANYONE_WITH_LINK:VIEW. The URL is https://drive.google.com/thumbnail?id=FILE&sz=w1000.
+  - update/delete call trashOwnCover_(oldUrl), which only trashes files whose parent is the covers folder.
+  - Needs the Drive OAuth scope: the 1.5.0 backend deploy required Mat to click Authorize access.
+  - Tests: backend (fake DriveApp), ui_cover_test.py (checks the real uploaded JPEG's size, crop, rotation and drag; cancel/remove; shortcut).
 - `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
 
 ## Security notes

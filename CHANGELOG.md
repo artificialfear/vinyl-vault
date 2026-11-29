@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0 — 2026-11-29
+- Add your own cover photos. Tap 📷 Add photo in the add/edit form, or 📷 Add cover photo on any record without a cover. Take a picture or pick one from your phone, then drag, zoom and rotate it into a square.
+- Photos are shrunk on your phone and only uploaded when you save. They live in a "Vinyl Vault Covers" folder in Mat's Google Drive.
+- Replacing a photo or deleting the record moves the old photo to the Drive trash.
+
 ## 1.7.1 — 2026-11-29
 - Synthwave is the default theme for anyone who hasn't picked one. Anyone who already chose a theme keeps it.
 - Glitch effects are gone: no more glitching when switching tabs, views or Spin sections, opening Now Playing, or paging through Year in Wax.

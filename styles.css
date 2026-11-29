@@ -438,3 +438,13 @@ label.btn input[type=file] { display: none; }
 .ov-item .cover { border-radius: 6px; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
 .ov-t { font-weight: 700; font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-a { font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- Cover photos (1.8.0) ---- */
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cover-edit-row { display: flex; gap: 14px; align-items: center; }
+.cover-edit-preview { width: 110px; flex: none; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+.cover-edit-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.cropper { display: grid; gap: 10px; justify-items: center; }
+.crop-canvas { width: min(300px, 78vw); aspect-ratio: 1; border-radius: 8px; touch-action: none; cursor: grab; box-shadow: 0 0 0 2px var(--accent), 0 10px 26px rgba(0,0,0,.35); background: #111; }
+.crop-canvas:active { cursor: grabbing; }
+.crop-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; width: min(360px, 100%); }

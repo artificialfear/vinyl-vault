@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.7.1';
+  var APP_VERSION = '1.8.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -1886,6 +1886,7 @@
       });
       actions.appendChild(spinBtn);
       actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(r.id, r); } }));
+      if (!r.coverUrl) actions.appendChild(h('button', { class: 'btn', type: 'button', text: '📷 Add cover photo', onclick: function () { openForm(r.id, r, { pickPhoto: true }); } }));
       if (r.discogsId && state.discogs) {
         var valBtn = h('button', { class: 'btn', type: 'button', text: 'Refresh value' });
         valBtn.addEventListener('click', function () {
@@ -1942,7 +1943,115 @@
 
   /* ---------------- Modal: add/edit form ---------------- */
 
-  function openForm(id, data) {
+  /* ---------------- Cover photos: pick, crop square, upload on save ---------------- */
+
+  var COVER_OUT = 900; // pixels, square
+
+  /** A cover editor for the add/edit form. Returns { el, pick(), commit() } where commit() resolves to the URL to save. */
+  function coverPicker(initialUrl) {
+    var url = initialUrl || '';
+    var img = null, rot = 0, zoom = 1, ox = 0, oy = 0, removed = false;
+    var preview = h('div', { class: 'cover-edit-preview' });
+    var file = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', 'aria-label': 'Choose a cover photo' });
+    var stage = h('canvas', { class: 'crop-canvas', 'aria-label': 'Drag to position the photo inside the square' });
+    var zoomEl = h('input', { type: 'range', min: '1', max: '4', step: '0.01', value: '1', 'aria-label': 'Zoom photo', class: 'zoom-slider' });
+    var cropper = h('div', { class: 'cropper', hidden: true },
+      stage,
+      h('div', { class: 'crop-tools' },
+        h('button', { class: 'btn small', type: 'button', text: '⟳ Rotate', onclick: function () { rot = (rot + 90) % 360; ox = oy = 0; draw(); } }),
+        h('label', { class: 'zoom-wrap' }, h('span', { class: 'small', text: 'Zoom' }), zoomEl),
+        h('button', { class: 'btn small ghost', type: 'button', text: 'Cancel photo', onclick: function () { img = null; cropper.hidden = true; refresh(); } })),
+      h('p', { class: 'small muted', style: 'margin:4px 0 0', text: 'Drag to line it up. The photo is saved when you save the record.' }));
+    var pickBtn = h('button', { class: 'btn small', type: 'button', onclick: function () { file.click(); } });
+    var removeBtn = h('button', { class: 'btn small ghost danger', type: 'button', text: 'Remove cover', onclick: function () { url = ''; removed = true; img = null; cropper.hidden = true; refresh(); } });
+    var el = h('div', { class: 'cover-edit' },
+      h('div', { class: 'cover-edit-row' }, preview, h('div', { class: 'cover-edit-actions' }, pickBtn, removeBtn, file)),
+      cropper);
+
+    function refresh() {
+      clear(preview);
+      preview.appendChild(coverEl(url));
+      pickBtn.textContent = url || img ? '📷 Replace photo' : '📷 Add photo';
+      removeBtn.hidden = !url || !!img;
+      preview.hidden = !!img;
+    }
+    function dims() { var w = img.naturalWidth, hh = img.naturalHeight; return rot % 180 ? { w: hh, h: w } : { w: w, h: hh }; }
+    function clampOffsets(size) {
+      var d = dims(), sc = size / Math.min(d.w, d.h) * zoom;
+      var mx = Math.max(0, (d.w * sc - size) / 2), my = Math.max(0, (d.h * sc - size) / 2);
+      ox = clamp(ox, -mx, mx); oy = clamp(oy, -my, my);
+    }
+    function paint(canvas, size, scaleOffsets) {
+      var c = canvas.getContext('2d');
+      var d = dims(), sc = size / Math.min(d.w, d.h) * zoom;
+      c.save();
+      c.fillStyle = '#111'; c.fillRect(0, 0, size, size);
+      c.translate(size / 2 + ox * scaleOffsets, size / 2 + oy * scaleOffsets);
+      c.rotate(rot * Math.PI / 180);
+      c.scale(sc, sc);
+      c.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+      c.restore();
+    }
+    function stageSize() { return Math.round(stage.getBoundingClientRect().width) || 260; }
+    function draw() {
+      if (!img) return;
+      var css = stageSize(), dpr = window.devicePixelRatio || 1;
+      if (stage.width !== Math.round(css * dpr)) { stage.width = stage.height = Math.round(css * dpr); }
+      clampOffsets(css);
+      var c = stage.getContext('2d');
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paint(stage, css, 1);
+      c.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    zoomEl.addEventListener('input', function () { zoom = Number(zoomEl.value); draw(); });
+    stage.addEventListener('wheel', function (e) { e.preventDefault(); zoom = clamp(zoom * (e.deltaY < 0 ? 1.08 : 0.93), 1, 4); zoomEl.value = String(zoom); draw(); }, { passive: false });
+    var drag = null;
+    stage.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, ox: ox, oy: oy }; stage.setPointerCapture(e.pointerId); });
+    stage.addEventListener('pointermove', function (e) { if (!drag) return; ox = drag.ox + e.clientX - drag.x; oy = drag.oy + e.clientY - drag.y; draw(); });
+    stage.addEventListener('pointerup', function () { drag = null; });
+    stage.addEventListener('pointercancel', function () { drag = null; });
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      if (!/^image\//.test(f.type || 'image/')) { toast('That file isn\u2019t a photo.', true); return; }
+      var objUrl = URL.createObjectURL(f);
+      var im = new Image();
+      im.onload = function () {
+        img = im; rot = 0; zoom = 1; ox = oy = 0; zoomEl.value = '1'; removed = false;
+        cropper.hidden = false; refresh();
+        requestAnimationFrame(draw);
+      };
+      im.onerror = function () { URL.revokeObjectURL(objUrl); toast('Couldn\u2019t open that photo. Try a JPEG or PNG (or take a new one).', true); };
+      im.src = objUrl;
+    });
+
+    /** Export the crop as a JPEG data URL, stepping quality down if it's large. */
+    function exportCrop() {
+      var out = document.createElement('canvas');
+      out.width = out.height = COVER_OUT;
+      clampOffsets(stageSize());
+      paint(out, COVER_OUT, COVER_OUT / stageSize());
+      var q = 0.86, dataUrl = out.toDataURL('image/jpeg', q);
+      while (dataUrl.length > 1400000 && q > 0.4) { q -= 0.12; dataUrl = out.toDataURL('image/jpeg', q); }
+      return dataUrl;
+    }
+
+    refresh();
+    return {
+      el: el,
+      pick: function () { file.click(); },
+      hasPhoto: function () { return !!img; },
+      /** Upload a new crop if there is one; resolves to the cover URL to save (may be '' if removed). */
+      commit: function () {
+        if (!img) return Promise.resolve(removed ? '' : null);
+        return api('uploadCover', { owner: state.me, mime: 'image/jpeg', data: exportCrop() }).then(function (out) { return out.url; });
+      }
+    };
+  }
+
+  function openForm(id, data, opts) {
+    opts = opts || {};
     var editing = !!id;
     var f = {};
     function field(name, label, opts) {
@@ -1969,6 +2078,7 @@
     var shelves = uniqueShelves(myRecords());
     var datalist = h('datalist', { id: 'shelfList' }, shelves.map(function (s) { return h('option', { value: s }); }));
     var dupes = ownersOf(data, id);
+    var cover = coverPicker(data.coverUrl);
     var saveBtn = h('button', { class: 'btn primary', type: 'submit', text: editing ? 'Save changes' : 'Add to my crate' });
 
     var form = h('form', {
@@ -1981,8 +2091,12 @@
         rec.tracklist = data.tracklist || '';
         if (!editing) rec.valueUpdated = data.valueUpdated || '';
         else if (String(rec.estValue) !== String(data.estValue === undefined ? '' : data.estValue)) rec.valueUpdated = new Date().toISOString();
-        saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
-        var call = editing ? api('update', { owner: state.me, id: id, record: rec }) : api('add', { owner: state.me, record: rec });
+        saveBtn.disabled = true; saveBtn.textContent = cover.hasPhoto() ? 'Uploading photo…' : 'Saving…';
+        var call = cover.commit().then(function (coverUrl) {
+          if (coverUrl !== null) { rec.coverUrl = coverUrl; f.coverUrl.value = coverUrl; }
+          saveBtn.textContent = 'Saving…';
+          return editing ? api('update', { owner: state.me, id: id, record: rec }) : api('add', { owner: state.me, record: rec });
+        });
         call.then(function (out) {
           upsertLocal(out.record);
           toast(editing ? 'Saved' : 'Added to your crate');
@@ -1996,7 +2110,8 @@
         h('h2', { text: editing ? 'Edit record' : 'Add to my crate' }),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
       dupes.length ? h('div', { class: 'notice warn', text: 'Heads up: already owned by ' + dupes.join(', ') + '.' }) : null,
-      data.coverUrl ? h('div', { style: 'width:120px;margin-bottom:8px' }, coverEl(data.coverUrl)) : null,
+      h('div', { class: 'form-section', text: 'Cover' }),
+      cover.el,
       h('div', { class: 'form-section', text: 'The record' }),
       h('div', { class: 'form-grid' },
         field('artist', 'Artist *'), field('title', 'Title *'),
@@ -2011,14 +2126,16 @@
         field('shelf', 'Shelf / crate', { list: 'shelfList', placeholder: 'e.g. Living room A' }),
         field('pricePaid', 'Price paid ($)', { type: 'number', inputmode: 'decimal', step: '0.01', min: '0' }),
         field('estValue', 'Est. value ($)', { type: 'number', inputmode: 'decimal', step: '0.01', min: '0' }),
-        field('coverUrl', 'Cover image URL', { type: 'url', placeholder: 'https://…' }),
+        field('coverUrl', 'Cover image URL (optional)', { type: 'url', placeholder: 'https://… (or use Add photo above)' }),
         field('notes', 'Notes', { type: 'textarea', span: true })),
       data.discogsId ? h('p', { class: 'muted small', text: 'Est. value starts at the lowest current Discogs listing, which isn’t the same as what copies actually sell for. Adjust it if you know better.' }) : null,
       datalist,
       h('div', { class: 'actions' }, saveBtn, h('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: closeModal })));
 
     showModal(form);
-    setTimeout(function () { (data.artist ? f.mediaGrade : f.artist).focus(); }, 50);
+    // Opened from "Add cover photo": go straight to the camera/library (must happen inside the same tap).
+    if (opts.pickPhoto) cover.pick();
+    else setTimeout(function () { (data.artist ? f.mediaGrade : f.artist).focus(); }, 50);
   }
 
   /* ---------------- Invite link ---------------- */
