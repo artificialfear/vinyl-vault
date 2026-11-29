@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Vinyl Vault</title>
+  <meta name="theme-color" content="#16130f">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=f922599775">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-disc" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="19" fill="currentColor"/>
+        <circle cx="20" cy="20" r="14" fill="none" stroke="var(--groove)" stroke-width="1"/>
+        <circle cx="20" cy="20" r="10" fill="none" stroke="var(--groove)" stroke-width="1"/>
+        <circle cx="20" cy="20" r="6.5" fill="var(--accent)"/>
+        <circle cx="20" cy="20" r="1.6" fill="var(--bg)"/>
+      </svg>
+      <span>Vinyl Vault</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="meChip" class="me-chip" type="button" hidden></button>
+      <button id="themeBtn" class="icon-btn" type="button" aria-label="Toggle light/dark theme">☾</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button type="button" data-view="mine" class="tab active">My Crate</button>
+    <button type="button" data-view="family" class="tab">Family</button>
+    <button type="button" data-view="add" class="tab">+ Add</button>
+  </nav>
+
+  <main id="app" aria-live="polite"></main>
+
+  <dialog id="modal"><div id="modalBody"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js?v=b637ad9019"></script>
+  <script src="app.js?v=eacb72b996"></script>
+</body>
+</html>

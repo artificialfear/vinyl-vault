@@ -1,0 +1,315 @@
+// Backend tests: loads apps-script/Code.gs in a vm with in-memory Apps Script mocks.
+// Run: node tests/backend.test.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+const assert = require('assert');
+
+function makeEnv(props) {
+  const sheets = [];
+  function makeSheet(name) {
+    const data = []; // array of rows
+    const sh = {
+      _data: data,
+      getName: () => name,
+      getMaxRows: () => Math.max(1000, data.length),
+      getLastRow: () => data.length,
+      setFrozenRows: () => sh,
+      appendRow(row) {
+        // Real Sheets: a value starting with "'" is stored without the apostrophe in text cells.
+        data.push(row.map(storeValue));
+        return sh;
+      },
+      deleteRow(i) { data.splice(i - 1, 1); },
+      getDataRange() { return sh.getRange(1, 1, Math.max(data.length, 1), Math.max(...data.map(r => r.length), 1)); },
+      getRange(r, c, nr, nc) {
+        nr = nr || 1; nc = nc || 1;
+        const range = {
+          getValues() {
+            const out = [];
+            for (let i = 0; i < nr; i++) {
+              const row = data[r - 1 + i] || [];
+              const o = [];
+              for (let j = 0; j < nc; j++) o.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]);
+              out.push(o);
+            }
+            return out;
+          },
+          setValues(vals) {
+            assert.strictEqual(vals.length, nr, 'setValues row count mismatch');
+            vals.forEach((row, i) => {
+              assert.strictEqual(row.length, nc, 'setValues col count mismatch');
+              while (data.length < r + i) data.push([]);
+              row.forEach((v, j) => { data[r - 1 + i][c - 1 + j] = storeValue(v); });
+            });
+            return range;
+          },
+          setFontWeight: () => range,
+          setNumberFormat: () => range
+        };
+        return range;
+      }
+    };
+    return sh;
+  }
+  function storeValue(v) {
+    if (typeof v === 'string' && /^=/.test(v)) throw new Error('Formula written to sheet: ' + v);
+    if (typeof v === 'string' && v.charAt(0) === "'") return v.slice(1);
+    return v;
+  }
+  const ss = {
+    getSheetByName: n => sheets.find(s => s.getName() === n) || null,
+    insertSheet: n => { const s = makeSheet(n); sheets.push(s); return s; },
+    getSheets: () => sheets.slice(),
+    deleteSheet: s => sheets.splice(sheets.indexOf(s), 1)
+  };
+  const fetchLog = [];
+  const ctx = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null) }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
+    Utilities: { getUuid: () => crypto.randomUUID() },
+    ContentService: {
+      MimeType: { JSON: 'json' },
+      createTextOutput(s) { return { _s: s, setMimeType() { return this; }, getContent() { return this._s; } }; }
+    },
+    UrlFetchApp: {
+      _handler: null,
+      fetch(url, opts) {
+        fetchLog.push({ url, opts });
+        const r = ctx.UrlFetchApp._handler(url, opts);
+        return { getResponseCode: () => r.code, getContentText: () => JSON.stringify(r.body) };
+      }
+    },
+    console
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8'), ctx);
+  ctx.setup();
+  ctx.fetchLog = fetchLog;
+  ctx.ss = ss;
+  return ctx;
+}
+
+function call(ctx, body) {
+  return JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
+}
+
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ✓ ' + name); }
+  catch (e) { console.error('  ✗ ' + name + '\n    ' + e.stack); process.exitCode = 1; }
+}
+
+const CODE = 'spin-the-black-circle';
+function env(extra) { return makeEnv(Object.assign({ FAMILY_CODE: CODE }, extra || {})); }
+function withMembers(ctx, ...names) { names.forEach(n => assert.ok(call(ctx, { code: CODE, action: 'addMember', name: n }).ok)); return ctx; }
+function addRec(ctx, owner, record) { return call(ctx, { code: CODE, action: 'add', owner, record }); }
+
+console.log('Vinyl Vault backend');
+
+test('setup creates the three tabs with headers', () => {
+  const ctx = env();
+  ['Records', 'Members', 'Plays'].forEach(n => assert.ok(ctx.ss.getSheetByName(n), n));
+  assert.deepStrictEqual(ctx.ss.getSheetByName('Plays')._data[0], ['recordId', 'owner', 'playedAt']);
+});
+
+test('missing FAMILY_CODE is a setup error', () => {
+  const ctx = makeEnv({});
+  const out = call(ctx, { code: 'x', action: 'ping' });
+  assert.strictEqual(out.ok, false);
+  assert.match(out.error, /FAMILY_CODE/);
+});
+
+test('wrong passcode returns authError', () => {
+  const out = call(env(), { code: 'nope', action: 'list' });
+  assert.strictEqual(out.ok, false);
+  assert.strictEqual(out.authError, true);
+});
+
+test('bad JSON body is rejected cleanly', () => {
+  const ctx = env();
+  const out = JSON.parse(ctx.doPost({ postData: { contents: '{nope' } }).getContent());
+  assert.strictEqual(out.ok, false);
+});
+
+test('ping reports discogs availability', () => {
+  assert.strictEqual(call(env(), { code: CODE, action: 'ping' }).discogs, false);
+  assert.strictEqual(call(env({ DISCOGS_TOKEN: 't' }), { code: CODE, action: 'ping' }).discogs, true);
+});
+
+test('addMember assigns colors and dedupes case-insensitively', () => {
+  const ctx = env();
+  const a = call(ctx, { code: CODE, action: 'addMember', name: 'Mat' });
+  const b = call(ctx, { code: CODE, action: 'addMember', name: 'chris' });
+  const c = call(ctx, { code: CODE, action: 'addMember', name: 'MAT' });
+  assert.notStrictEqual(a.member.color, b.member.color);
+  assert.strictEqual(c.member.name, 'Mat');
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).members.length, 2);
+});
+
+test('add requires a known member and artist + title', () => {
+  const ctx = withMembers(env(), 'Mat');
+  assert.match(addRec(ctx, 'Stranger', { artist: 'A', title: 'B' }).error, /Pick your name/);
+  assert.match(addRec(ctx, 'Mat', { artist: 'A' }).error, /required/);
+});
+
+test('add stores record, ignores server-controlled fields, coerces numbers', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const out = addRec(ctx, 'Mat', {
+    artist: 'Pink Floyd', title: 'Animals', year: '1977', catno: '1-34474', pricePaid: '$24.99',
+    estValue: '40', spins: 99, owner: 'Hacker', id: 'forced', mediaGrade: 'VG+', sleeveGrade: 'Bogus',
+    coverUrl: 'http://insecure.example/x.jpg'
+  });
+  assert.ok(out.ok, out.error);
+  const r = out.record;
+  assert.strictEqual(r.owner, 'Mat');
+  assert.notStrictEqual(r.id, 'forced');
+  assert.strictEqual(r.spins, 0);
+  assert.strictEqual(r.pricePaid, 24.99);
+  assert.strictEqual(r.estValue, 40);
+  assert.strictEqual(r.catno, '1-34474');
+  assert.strictEqual(r.mediaGrade, 'VG+');
+  assert.strictEqual(r.sleeveGrade, '');
+  assert.strictEqual(r.coverUrl, '');
+  const listed = call(ctx, { code: CODE, action: 'list' }).records;
+  assert.strictEqual(listed.length, 1);
+  assert.strictEqual(listed[0].title, 'Animals');
+});
+
+test('negative or non-numeric prices are rejected', () => {
+  const ctx = withMembers(env(), 'Mat');
+  assert.match(addRec(ctx, 'Mat', { artist: 'A', title: 'B', pricePaid: '-5' }).error, /number/);
+  assert.match(addRec(ctx, 'Mat', { artist: 'A', title: 'B', estValue: 'lots' }).error, /number/);
+});
+
+test('formula-looking text is neutralized and reads back unchanged', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const out = addRec(ctx, 'Mat', { artist: '+44', title: '=HYPERLINK("x")', notes: '-M- live' });
+  assert.ok(out.ok, out.error);
+  const r = call(ctx, { code: CODE, action: 'list' }).records[0];
+  assert.strictEqual(r.artist, '+44');
+  assert.strictEqual(r.title, '=HYPERLINK("x")');
+  assert.strictEqual(r.notes, '-M- live');
+});
+
+test('readback also strips an apostrophe Sheets kept', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const id = addRec(ctx, 'Mat', { artist: 'X', title: 'Y' }).record.id;
+  const sh = ctx.ss.getSheetByName('Records');
+  sh._data[1][2] = "'+44";
+  const r = call(ctx, { code: CODE, action: 'list' }).records.find(x => x.id === id);
+  assert.strictEqual(r.artist, '+44');
+});
+
+test('update: owner only, merges fields, keeps spins', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  const id = addRec(ctx, 'Mat', { artist: 'Tool', title: 'Lateralus', shelf: 'A' }).record.id;
+  call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id });
+  assert.match(call(ctx, { code: CODE, action: 'update', owner: 'Chris', id, record: { shelf: 'B' } }).error, /own records/);
+  const out = call(ctx, { code: CODE, action: 'update', owner: 'Mat', id, record: { shelf: 'B', spins: 0 } });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.record.shelf, 'B');
+  assert.strictEqual(out.record.artist, 'Tool');
+  assert.strictEqual(out.record.spins, 1);
+});
+
+test('update cannot blank out artist/title', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const id = addRec(ctx, 'Mat', { artist: 'Tool', title: 'Lateralus' }).record.id;
+  assert.match(call(ctx, { code: CODE, action: 'update', owner: 'Mat', id, record: { title: '' } }).error, /required/);
+});
+
+test('spin increments, sets lastPlayed, logs to Plays', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const id = addRec(ctx, 'Mat', { artist: 'Ghost', title: 'Meliora' }).record.id;
+  call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id });
+  const out = call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id });
+  assert.strictEqual(out.record.spins, 2);
+  assert.ok(out.record.lastPlayed);
+  assert.strictEqual(ctx.ss.getSheetByName('Plays')._data.length, 3);
+});
+
+test('delete: owner only, removes the right row', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  const a = addRec(ctx, 'Mat', { artist: 'A', title: 'One' }).record.id;
+  const b = addRec(ctx, 'Mat', { artist: 'B', title: 'Two' }).record.id;
+  assert.match(call(ctx, { code: CODE, action: 'delete', owner: 'Chris', id: a }).error, /own records/);
+  assert.ok(call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id: a }).ok);
+  const left = call(ctx, { code: CODE, action: 'list' }).records;
+  assert.deepStrictEqual(left.map(r => r.id), [b]);
+  assert.match(call(ctx, { code: CODE, action: 'delete', owner: 'Mat', id: a }).error, /not found/);
+});
+
+test('tracklist is sanitized JSON', () => {
+  const ctx = withMembers(env(), 'Mat');
+  const r = addRec(ctx, 'Mat', { artist: 'A', title: 'B', tracklist: JSON.stringify([{ position: 'A1', title: 'Song', duration: '3:00', extra: 'x' }]) }).record;
+  assert.deepStrictEqual(JSON.parse(r.tracklist), [{ position: 'A1', title: 'Song', duration: '3:00' }]);
+  const bad = addRec(ctx, 'Mat', { artist: 'A', title: 'C', tracklist: 'not json' }).record;
+  assert.strictEqual(bad.tracklist, '');
+});
+
+test('discogs actions need a token', () => {
+  const out = call(env(), { code: CODE, action: 'discogsSearch', q: 'tool' });
+  assert.match(out.error, /DISCOGS_TOKEN/);
+});
+
+test('discogsSearch maps results and sends auth header', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { results: [{ id: 123, title: 'Tool - Lateralus', year: '2005', label: ['Volcano'], catno: '82876', country: 'US', format: ['Vinyl', 'LP', 'Picture Disc'], thumb: 'https://i.discogs.com/t.jpg', cover_image: 'https://i.discogs.com/c.jpg' }] } });
+  const out = call(ctx, { code: CODE, action: 'discogsSearch', q: 'tool lateralus' });
+  assert.ok(out.ok, out.error);
+  assert.deepStrictEqual(out.results[0], { discogsId: '123', title: 'Tool - Lateralus', year: '2005', label: 'Volcano', catno: '82876', country: 'US', format: 'Vinyl, LP, Picture Disc', thumb: 'https://i.discogs.com/t.jpg', cover: 'https://i.discogs.com/c.jpg' });
+  const sent = ctx.fetchLog[0];
+  assert.match(sent.url, /format=Vinyl/);
+  assert.match(sent.url, /q=tool%20lateralus/);
+  assert.strictEqual(sent.opts.headers.Authorization, 'Discogs token=tok');
+  assert.ok(sent.opts.headers['User-Agent']);
+});
+
+test('discogsRelease maps fields and strips (2) suffixes', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: {
+    id: 55, title: 'Ænima', year: 1996, country: 'US', artists_sort: 'Tool (2)',
+    labels: [{ name: 'Zoo Entertainment (2)', catno: '61422-31087-1' }],
+    formats: [{ name: 'Vinyl', qty: '2', descriptions: ['LP', 'Album'], text: 'Gatefold' }],
+    images: [{ uri: 'https://i.discogs.com/big.jpg' }],
+    tracklist: [{ type_: 'heading', title: 'Side A' }, { type_: 'track', position: 'A1', title: 'Stinkfist', duration: '5:11' }],
+    lowest_price: 89.5, num_for_sale: 12
+  } });
+  const rel = call(ctx, { code: CODE, action: 'discogsRelease', discogsId: '55' }).release;
+  assert.strictEqual(rel.artist, 'Tool');
+  assert.strictEqual(rel.label, 'Zoo Entertainment');
+  assert.strictEqual(rel.year, '1996');
+  assert.strictEqual(rel.format, '2× Vinyl LP, Album Gatefold');
+  assert.strictEqual(rel.lowestPrice, 89.5);
+  assert.deepStrictEqual(JSON.parse(rel.tracklist), [{ position: 'A1', title: 'Stinkfist', duration: '5:11' }]);
+});
+
+test('Discogs rate limit gives a friendly error', () => {
+  const ctx = env({ DISCOGS_TOKEN: 'tok' });
+  ctx.UrlFetchApp._handler = () => ({ code: 429, body: {} });
+  assert.match(call(ctx, { code: CODE, action: 'discogsSearch', q: 'x' }).error, /busy/);
+});
+
+test('refreshValue updates estValue, or reports no listings', () => {
+  const ctx = withMembers(env({ DISCOGS_TOKEN: 'tok' }), 'Mat', 'Chris');
+  const id = addRec(ctx, 'Mat', { artist: 'Tool', title: 'Ænima', discogsId: '55', estValue: '10' }).record.id;
+  let price = 72;
+  ctx.UrlFetchApp._handler = () => ({ code: 200, body: { id: 55, title: 'Ænima', lowest_price: price } });
+  const out = call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.record.estValue, 72);
+  assert.ok(out.record.valueUpdated);
+  price = null;
+  const none = call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id });
+  assert.strictEqual(none.noListings, true);
+  assert.strictEqual(none.record.estValue, 72);
+  assert.match(call(ctx, { code: CODE, action: 'refreshValue', owner: 'Chris', id }).error, /own records/);
+  const plain = addRec(ctx, 'Mat', { artist: 'X', title: 'Y' }).record.id;
+  assert.match(call(ctx, { code: CODE, action: 'refreshValue', owner: 'Mat', id: plain }).error, /not linked/);
+});
+
+console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
