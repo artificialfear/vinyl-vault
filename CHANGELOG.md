@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.1 — 2026-11-29
+- Big is back to the same card size as before 1.10 (2 per row on a phone). The A–Z rail is slimmer and sits in the page margin instead of narrowing the cards.
+- Small shows exactly 3 per row on phones (about 120px covers on bigger screens).
+- Fixed: letters with no records showed as tall grey boxes on the A–Z rail.
+
 ## 1.10.0 — 2026-11-29
 - Grid view has four sizes, picked with the buttons above the records:
   - Big: today's cards.

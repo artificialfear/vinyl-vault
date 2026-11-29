@@ -156,9 +156,11 @@ a.btn { color: inherit; text-decoration: none; }
 .density-btn.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
 @media (max-width: 420px) { .density-btn .dl { display: none; } .density-btn { padding: 6px 12px; } }
 /* Room for the rail on the right */
-.grid-view:has(.jump-rail) > .grid, .grid-view:has(.jump-rail) > .rec-list, .grid-view:has(.jump-rail) > .shelf { margin-right: 22px; }
+/* Big keeps its full pre-1.10 width (Mat, 2026-11-29): the slim rail sits in the page's right padding. Denser sizes leave it a little room. */
+.grid-view:has(.jump-rail) > .grid-small, .grid-view:has(.jump-rail) > .rec-list, .grid-view:has(.jump-rail) > .shelf { margin-right: 8px; }
 
-.grid.grid-small { grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; }
+.grid.grid-small { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+@media (max-width: 600px) { .grid.grid-small { grid-template-columns: repeat(3, 1fr); } }   /* phones: exactly 3 per row */
 .tile { position: relative; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--surface-2); cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
 .tile .cover { width: 100%; }
 
@@ -189,18 +191,18 @@ a.btn { color: inherit; text-decoration: none; }
 .spine-owner { position: absolute; left: 50%; bottom: 4px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(0,0,0,.4); }
 
 /* A–Z jump rail */
-.jump-rail { position: fixed; right: max(2px, env(safe-area-inset-right)); top: var(--rail-top, 136px); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 7; width: 22px;
+.jump-rail { position: fixed; right: max(0px, env(safe-area-inset-right)); top: var(--rail-top, 136px); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 7; width: 18px; background: color-mix(in srgb, var(--bg) 55%, transparent);
   display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 4px 0; border-radius: 11px; touch-action: none; user-select: none; }
 .jump-rail.years { justify-content: flex-start; gap: 6px; }
 .rail-wrap.off .jump-rail { display: none; }
-.jump-rail.active { background: color-mix(in srgb, var(--surface) 85%, transparent); }
-.rail-l { flex: 0 1 auto; border: 0; background: none; padding: 0 2px; color: var(--accent); font: 800 .62rem/1.1 system-ui, -apple-system, "Segoe UI", sans-serif; cursor: pointer; }
+.jump-rail.active { background: color-mix(in srgb, var(--surface) 90%, transparent); }
+.rail-l { flex: 0 1 auto; border: 0; background: none; padding: 0 1px; color: var(--accent); font: 800 .62rem/1.1 system-ui, -apple-system, "Segoe UI", sans-serif; cursor: pointer; }
 .jump-rail.years .rail-l { font-size: .6rem; }
-.rail-l.empty { color: var(--muted); opacity: .45; }
+.rail-l.rail-none { color: var(--muted); opacity: .45; }
 .rail-bubble { position: fixed; right: 44px; top: 45%; z-index: 8; min-width: 64px; height: 64px; padding: 0 10px; border-radius: 18px; display: none; place-items: center;
   font: 800 2rem/1 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--on-accent, #fff); background: var(--accent); box-shadow: 0 8px 24px rgba(0,0,0,.4); pointer-events: none; }
 .jump-rail.active + .rail-bubble { display: grid; }
-@media (min-width: 1240px) { .jump-rail { right: calc((100vw - 1200px) / 2 - 18px); } }
+@media (min-width: 1240px) { .jump-rail { right: calc((100vw - 1200px) / 2 - 14px); } }
 
 /* Record grid */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }

@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.10.0';
+  var APP_VERSION = '1.10.1';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -606,7 +606,7 @@
     var rail = h('div', { class: 'jump-rail' + (sort === 'year' ? ' years' : ''), role: 'navigation', 'aria-label': sort === 'year' ? 'Jump to decade' : 'Jump to letter' });
     var btns = labels.map(function (l) {
       var has = !!groups[l];
-      var b = h('button', { type: 'button', class: 'rail-l' + (has ? '' : ' empty'), text: l, 'aria-label': has ? 'Jump to ' + l : l + ' (none)', tabindex: has ? '0' : '-1',
+      var b = h('button', { type: 'button', class: 'rail-l' + (has ? '' : ' rail-none'), text: l, 'aria-label': has ? 'Jump to ' + l : l + ' (none)', tabindex: has ? '0' : '-1',
         onclick: function () { jump(l, false); } });
       rail.appendChild(b);
       return b;

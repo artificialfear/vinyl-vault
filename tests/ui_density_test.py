@@ -54,15 +54,20 @@ def main():
         print('sizes')
         check(page.locator('.density-btn').count() == 4, 'four size buttons: Big, Small, List, Spines')
         check(page.locator('.density-btn.active').get_attribute('title') == 'Big', 'Big is the default (today’s cards)')
-        counts = {}
+        counts, cols = {}, {}
         for name, sel in (('Big', '.card'), ('Small', '.tile'), ('List', '.list-row'), ('Spines', '.spine')):
             page.click('.density-btn[title="%s"]' % name)
             page.wait_for_selector('.grid-view ' + sel)
             page.evaluate('window.scrollTo(0, 0)'); page.wait_for_timeout(150)
             counts[name] = visible_count(page)
+            if name in ('Big', 'Small'):
+                cols[name] = page.evaluate("(() => { const s = '%s'; const els = [...document.querySelectorAll('.grid-view ' + s)].slice(0, 8); const y = els[0].getBoundingClientRect().top; return { n: els.filter(e => Math.abs(e.getBoundingClientRect().top - y) < 2).length, w: Math.round(els[0].getBoundingClientRect().width) }; })()" % sel)
             page.screenshot(path=os.path.join(SHOTS, 'mobile-%s.png' % name.lower()))
         print('   on screen:', counts)
-        check(counts['Small'] >= 3 * counts['Big'], 'Small fits at least 3× as many records on screen as Big (%d vs %d)' % (counts['Small'], counts['Big']))
+        check(counts['Small'] > counts['Big'], 'Small fits more records on screen than Big (%d vs %d)' % (counts['Small'], counts['Big']))
+        # Pre-1.10 cards on a 390px phone: 2 per row, (358 - 14) / 2 = 172px wide
+        check(cols['Big'] == {'n': 2, 'w': 172}, 'Big cards are the same size as before 1.10 (2 per row, 172px; got %s)' % cols['Big'])
+        check(cols['Small']['n'] == 3, 'Small shows exactly 3 per row on a phone (got %s)' % cols['Small'])
         check(counts['List'] > counts['Big'], 'List fits more than Big (%d)' % counts['List'])
         check(counts['Spines'] >= counts['Small'], 'Spines fit the most (%d)' % counts['Spines'])
         check(page.evaluate("localStorage.getItem('vv.density')") == '"spines"', 'size is remembered on this device')
@@ -88,7 +93,9 @@ def main():
         page.evaluate('window.scrollTo(0, 0)'); page.wait_for_timeout(200)
         pos = page.evaluate("({ rail: document.querySelector('.jump-rail').getBoundingClientRect().top, body: document.querySelector('.rec-list').getBoundingClientRect().top, stats: document.querySelector('.stats').getBoundingClientRect().bottom })")
         check(pos['rail'] >= pos['stats'] and abs(pos['rail'] - pos['body']) <= 2, 'rail starts at the records, below the stats and toolbar (rail %d, list %d)' % (pos['rail'], pos['body']))
-        check(page.locator('.rail-l.empty').count() >= 1, 'letters with no records are dimmed (e.g. I, V, X)')
+        hs = page.evaluate("[...document.querySelectorAll('.rail-l')].map(e => e.getBoundingClientRect().height)")
+        check(max(hs) < 22, 'every rail letter is a small letter, dimmed or not (tallest %dpx)' % max(hs))
+        check(page.locator('.rail-l.rail-none').count() >= 1, 'letters with no records are dimmed (e.g. I, V, X)')
         rb = page.locator('.rail-l', has_text='Q').bounding_box()
         page.evaluate('window.scrollTo(0, 0)')
         page.mouse.click(rb['x'] + rb['width'] / 2, rb['y'] + rb['height'] / 2)
