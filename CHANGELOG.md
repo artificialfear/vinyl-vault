@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.2 — 2026-11-29
+- Timeline: decade counts read "1 record" with a proper space (the Synthwave heading font squeezed the space out).
+- Flow: covers now follow your finger as you swipe and glide to a stop. A quick flick skips a few records, and a slow drag lands exactly where you let go. Animations are shorter and lighter on phones.
+- Crate Flip: swipe up and down beside the crate (left or right of the records) to scroll the page. Swiping on the records still flips them.
+
 ## 1.9.1 — 2026-11-29
 - On phones, the cover section now has two buttons: 📷 Take photo opens the camera straight away, and 🖼 Choose photo opens your photo library.
 - "Add cover photo" on a record without a cover now opens the camera directly on phones.

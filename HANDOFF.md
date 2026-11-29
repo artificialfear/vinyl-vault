@@ -63,6 +63,10 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - coverPicker is a corner editor: 4 draggable handles + loupe, live 240px preview, Rotate (cycles corner order), Auto-detect, Whole photo. Null detection → centered 80% square + "Couldn't spot the edges" message. Source capped at 2000px.
   - warpToSquare: homography (squareToQuad) + bilinear sampling to 900×900. enhanceImage: per-channel levels (percentile stretch, removes color casts) + light unsharp mask. Enhance switch stored in vv.enhance (default on).
   - Tests: ui_cover_test.py uses synthetic photos (cover on wood, dim/yellow-cast version, busy fallback) plus tests/hard_photos.py (tilted on a checkered bedspread → must return null, frame-filling striped cover, dark-on-dark). window.__vvDetect is exposed while the form is open for these tests. Not yet tried against Mat's real phone photos — glare isn't handled.
+- 1.9.2 (Mat 2026-11-29):
+  - Crate Flip: attachNav/click/focus moved from .flip-bin to .flip-grab, a strip the width of the sleeves (+20px, touch-action pan-x). The bin itself is touch-action pan-y, so the margins scroll the page.
+  - Flow: own pointer drag (attachNav gets opts.noSwipe; wheel/keys still from attachNav). pos is fractional while dragging; place() interpolates x/z/rotateY smoothly between the centre and side poses. Release: speed over the last 100ms (0 on pointercancel) → fling up to ±12 covers. Native image drag blocked (dragstart preventDefault, img -webkit-user-drag:none), since it was firing pointercancel. Transition .3s; -webkit-box-reflect only on .near (|d|<2.5); window ±7.
+  - Timeline: .tl-decade-head small uses --font-ui (Monoton's space is nearly zero-width).
 - `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
 
 ## Security notes

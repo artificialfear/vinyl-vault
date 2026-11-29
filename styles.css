@@ -332,9 +332,12 @@ label.btn input[type=file] { display: none; }
 .view [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 
 /* Crate Flip */
-.flip-bin { position: relative; height: min(440px, 104vw); max-width: 520px; margin: 4px auto 0; perspective: 900px; perspective-origin: 50% -30%; touch-action: pan-x; user-select: none; outline: none; overflow: hidden; isolation: isolate; border-radius: 14px; }
+.flip-bin { position: relative; height: min(440px, 104vw); max-width: 520px; margin: 4px auto 0; perspective: 900px; perspective-origin: 50% -30%; touch-action: pan-y; user-select: none; outline: none; overflow: hidden; isolation: isolate; border-radius: 14px; }
+/* Only the column of records flips the crate; the strips beside it scroll the page (Mat, 2026-11-29). */
+.flip-grab { position: absolute; top: 0; bottom: 0; left: 50%; width: calc(min(270px, 58vw) + 20px); transform: translateX(-50%); z-index: 250; touch-action: pan-x; cursor: pointer; outline: none; border-radius: 10px; }
+.flip-grab:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .flip-stage { position: absolute; inset: 0; transform-style: preserve-3d; }
-.flip-bin { cursor: pointer; overscroll-behavior: contain; }
+.flip-bin { overscroll-behavior: auto; }
 .flip-sleeve { pointer-events: none; position: absolute; left: 50%; bottom: 13%; width: min(270px, 58vw); aspect-ratio: 1; margin-left: calc(min(270px, 58vw) / -2); padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--surface-2);
   transform-origin: 50% 100%; transition: transform .38s cubic-bezier(.2,.8,.25,1), opacity .3s, filter .3s; box-shadow: 0 -2px 0 rgba(255,255,255,.08), 0 14px 26px rgba(0,0,0,.45); }
 .flip-sleeve .cover { width: 100%; height: 100%; }
@@ -349,9 +352,12 @@ label.btn input[type=file] { display: none; }
 /* Coverflow */
 .flow-stage { position: relative; height: calc(var(--S, 220px) * 1.55); perspective: 1000px; overflow: hidden; touch-action: pan-y; user-select: none; outline: none; margin-top: 4px; }
 .flow-item { position: absolute; left: 50%; top: 8%; width: var(--S, 220px); aspect-ratio: 1; padding: 0; border: 0; border-radius: 3px; background: var(--surface-2); cursor: pointer;
-  transition: transform .42s cubic-bezier(.2,.8,.25,1), opacity .3s; transform-style: preserve-3d;
-  -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgba(255,255,255,.28)); box-shadow: 0 10px 24px rgba(0,0,0,.35); }
+  transition: transform .3s cubic-bezier(.22,.9,.3,1), opacity .2s; will-change: transform; backface-visibility: hidden; box-shadow: 0 8px 18px rgba(0,0,0,.35); }
+/* Reflections only on the few covers near the middle: on every cover they made swiping laggy on phones. */
+.flow-item.near { -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgba(255,255,255,.28)); }
+.flow-stage.dragging .flow-item { transition: none; }
 .flow-item .cover { width: 100%; height: 100%; border-radius: 3px; }
+.flow-item img { -webkit-user-drag: none; user-select: none; pointer-events: none; }
 .flow-item.front { box-shadow: 0 0 0 2px var(--accent), 0 16px 30px rgba(0,0,0,.45); }
 
 /* Timeline */
@@ -364,6 +370,7 @@ label.btn input[type=file] { display: none; }
 .tl-bar-label { font-size: .75rem; font-weight: 700; font-family: var(--font-ui, inherit); }
 .tl-decade { position: relative; padding-left: 18px; border-left: 3px solid var(--accent); margin-left: 8px; padding-bottom: 6px; scroll-margin-top: 130px; }
 .tl-decade-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; font-size: 1.4rem; font-family: var(--font-display, inherit); }
+.tl-decade-head small { font-family: var(--font-ui, system-ui, sans-serif); font-size: .8rem; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .tl-decade-head::before { content: ""; position: absolute; left: -11px; margin-top: 10px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 3px solid var(--accent); }
 .tl-row { display: grid; grid-template-columns: 52px 1fr; gap: 10px; align-items: start; margin-bottom: 10px; }
 .tl-year { font-weight: 800; color: var(--muted); padding-top: 4px; font-family: var(--font-num, inherit); font-variant-numeric: tabular-nums; }

@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.9.1';
+  var APP_VERSION = '1.9.2';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -478,7 +478,7 @@
       go(d > 0 ? 1 : -1, true);
     }, { passive: false });
     var sx = null, sy = null, swiped = false, swipeT = null;
-    el.addEventListener('pointerdown', function (e) { sx = e.clientX; sy = e.clientY; swiped = false; clearTimeout(swipeT); });
+    if (!opts.noSwipe) el.addEventListener('pointerdown', function (e) { sx = e.clientX; sy = e.clientY; swiped = false; clearTimeout(swipeT); });
     el.addEventListener('pointercancel', function () { sx = null; });
     el.addEventListener('pointerup', function (e) {
       if (sx === null) return;
@@ -531,8 +531,10 @@
     var key = opts.key + ':crate';
     var idx = clamp(startIndex(key, list), 0, list.length - 1);
     var stage = h('div', { class: 'flip-stage', 'aria-hidden': 'true' });
-    var bin = h('div', { class: 'flip-bin', role: 'button', 'aria-label': 'Crate. Swipe down or use the arrow keys to flip; tap or press Enter to open the front record.' },
-      stage, h('div', { class: 'flip-front-lip', 'aria-hidden': 'true' }));
+    // The grab strip sits over the records only, so swiping beside the crate scrolls the page.
+    var grab = h('div', { class: 'flip-grab', role: 'button', 'aria-label': 'Crate. Swipe down or use the arrow keys to flip; tap or press Enter to open the front record.' });
+    var bin = h('div', { class: 'flip-bin' },
+      stage, h('div', { class: 'flip-front-lip', 'aria-hidden': 'true' }), grab);
     var info = infoBlock();
     var nodes = {};
     // Sleeves are pictures only. A tap anywhere on the crate opens whatever is in front *now*:
@@ -540,7 +542,7 @@
     // falling away (needing a second tap, or flipping back = the "flash").
     function sleeve(i) { return h('div', { class: 'flip-sleeve' }, coverEl(list[i].coverUrl)); }
     function openFront() { openDetail(list[idx].id); }
-    bin.addEventListener('click', openFront);
+    grab.addEventListener('click', openFront);
     function layout() {
       var lo = idx - 3, hi = idx + 9;
       Object.keys(nodes).forEach(function (k) { var i = +k; if (i < lo || i > hi) { nodes[k].remove(); delete nodes[k]; } });
@@ -564,42 +566,56 @@
       idx = n; layout();
     }
     var nav = navBar(list, function () { return idx; }, go);
-    attachNav(bin, go, 'y', { swipeDownIsNext: true, onEnter: openFront });
+    attachNav(grab, go, 'y', { swipeDownIsNext: true, onEnter: openFront });
     var wrap = h('div', { class: 'view view-crate' }, bin, info, nav,
-      h('p', { class: 'view-hint small muted', text: 'Swipe down to pull the front record forward and reveal the next. Tap to open.' }));
+      h('p', { class: 'view-hint small muted', text: 'Swipe down on the records to flip to the next one. Tap to open. Swipe beside the crate to scroll.' }));
     layout();
     return wrap;
   }
 
-  /* Coverflow: one cover faces you, the rest angle away with reflections. */
+  /* Coverflow: one cover faces you, the rest angle away with reflections.
+   * Covers follow your finger while you drag, then glide to the nearest record (a fast flick carries further). */
   function coverflowView(list, opts) {
     var key = opts.key + ':flow';
     var idx = clamp(startIndex(key, list), 0, list.length - 1);
+    var pos = idx;            // fractional position while dragging
+    var S = 220;
     var stage = h('div', { class: 'flow-stage', 'aria-label': 'Coverflow. Swipe or use the arrow keys.' });
     var info = infoBlock();
     var nodes = {};
+    var dragged = false;
     function item(i) {
       var r = list[i];
       var el = h('button', { type: 'button', class: 'flow-item', 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl));
-      el.addEventListener('click', function () { if (i === idx) openDetail(r.id); else go(i - idx); });
+      el.addEventListener('click', function () { if (dragged) return; if (i === idx) openDetail(r.id); else go(i - idx); });
       return el;
+    }
+    // Smooth curve: the centre cover turns away and slides aside as it moves off-centre.
+    function place(el, d) {
+      var a = Math.abs(d), sgn = d < 0 ? -1 : 1, x, z, rot;
+      if (a <= 1) { x = sgn * a * S * 0.58; z = 60 - a * 90; rot = -sgn * 58 * a; }
+      else { x = sgn * (S * 0.58 + (a - 1) * S * 0.26); z = -a * 30; rot = -sgn * 58; }
+      el.style.transform = 'translate3d(calc(-50% + ' + x.toFixed(1) + 'px),0,' + z.toFixed(1) + 'px) rotateY(' + rot.toFixed(1) + 'deg)';
+      el.style.zIndex = String(100 - Math.round(a * 2));
+      el.style.opacity = a > 6.5 ? '0' : '1';
+      el.classList.toggle('near', a < 2.5);
     }
     function layout() {
       var w = stage.clientWidth || 360;
-      var S = Math.min(260, Math.max(150, w * 0.42));
+      S = Math.min(260, Math.max(150, w * 0.42));
       stage.style.setProperty('--S', S + 'px');
-      var lo = idx - 8, hi = idx + 8;
+      var c = Math.round(pos), lo = c - 7, hi = c + 7;
       Object.keys(nodes).forEach(function (k) { var i = +k; if (i < lo || i > hi) { nodes[k].remove(); delete nodes[k]; } });
       for (var i = Math.max(0, lo); i <= Math.min(list.length - 1, hi); i++) {
         if (!nodes[i]) { nodes[i] = item(i); stage.appendChild(nodes[i]); }
-        var d = i - idx, a = Math.abs(d), sgn = d < 0 ? -1 : 1, el = nodes[i];
-        var x = d === 0 ? 0 : sgn * (S * 0.58 + (a - 1) * S * 0.26);
-        el.style.transform = d === 0 ? 'translateX(-50%) translateZ(60px)' : 'translateX(calc(-50% + ' + x + 'px)) translateZ(' + (-a * 30) + 'px) rotateY(' + (-sgn * 58) + 'deg)';
-        el.style.zIndex = 100 - a;
-        el.style.opacity = a > 7 ? 0 : 1;
-        el.classList.toggle('front', d === 0);
-        el.tabIndex = d === 0 ? 0 : -1;
+        place(nodes[i], i - pos);
+        nodes[i].classList.toggle('front', i === idx);
+        nodes[i].tabIndex = i === idx ? 0 : -1;
       }
+    }
+    function settle() {
+      pos = idx;
+      layout();
       info.set(list[idx], idx, list.length, opts.showOwner);
       nav.update();
       savePos(key, list[idx]);
@@ -607,14 +623,59 @@
     function go(step) {
       var n = clamp(idx + step, 0, list.length - 1);
       if (n === idx) return;
-      idx = n; layout();
+      idx = n; settle();
     }
+
+    // ---- finger-following drag ----
+    var px = null, py = null, startPos = 0, moving = false, samples = [], pid = null;
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      px = e.clientX; py = e.clientY; startPos = pos; moving = false; dragged = false; samples = [[e.timeStamp, e.clientX]]; pid = e.pointerId;
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (px === null || e.pointerId !== pid) return;
+      var dx = e.clientX - px, dy = e.clientY - py;
+      if (!moving) {
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) { if (Math.abs(dy) > 12) px = null; return; }
+        moving = true; dragged = true;
+        stage.classList.add('dragging');
+        try { stage.setPointerCapture(pid); } catch (err) { /* ignore */ }
+      }
+      // One cover per ~third of a cover width; rubber-band past the ends.
+      var p = startPos - dx / (S * 0.36), max = list.length - 1;
+      if (p < 0) p = p / 3; else if (p > max) p = max + (p - max) / 3;
+      pos = p;
+      samples.push([e.timeStamp, e.clientX]); if (samples.length > 6) samples.shift();
+      layout();
+      var near = clamp(Math.round(pos), 0, max);
+      if (near !== idx) { idx = near; info.set(list[idx], idx, list.length, opts.showOwner); }
+    });
+    function release(e) {
+      if (px === null) return;
+      px = null;
+      if (!moving) return;
+      moving = false;
+      stage.classList.remove('dragging');
+      // Speed over the last 100ms only: a finger that stopped before lifting shouldn't fling.
+      samples.push([e.timeStamp, e.clientX]);
+      var recent = samples.filter(function (sm) { return sm[0] >= e.timeStamp - 100; });
+      var a = recent[0], b = recent[recent.length - 1], dt = Math.max(16, b[0] - a[0]);
+      var v = e.type === 'pointercancel' || recent.length < 2 ? 0 : (b[1] - a[1]) / dt;   // px per ms
+      var fling = Math.abs(v) > 0.3 ? clamp(-v * 220 / (S * 0.36), -12, 12) : 0; // a quick flick carries a few covers further
+      idx = clamp(Math.round(pos + fling), 0, list.length - 1);
+      settle();
+      setTimeout(function () { dragged = false; }, 50);
+    }
+    stage.addEventListener('dragstart', function (e) { e.preventDefault(); });  // a native image drag would cancel the swipe
+    stage.addEventListener('pointerup', release);
+    stage.addEventListener('pointercancel', release);
+
     var nav = navBar(list, function () { return idx; }, go);
-    attachNav(stage, go, 'x');
+    attachNav(stage, go, 'x', { noSwipe: true });
     var wrap = h('div', { class: 'view view-flow' }, stage, info, nav);
-    requestAnimationFrame(layout);
-    state.relayout = layout;
-    layout();
+    requestAnimationFrame(settle);
+    state.relayout = settle;
+    settle();
     return wrap;
   }
 
