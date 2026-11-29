@@ -27,6 +27,6 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - `python3 tests/ui_test.py`: Playwright (channel="chromium") with a fake API, desktop + mobile flows, screenshots in tests/shots/ (gitignored).
 
 ## Open items
-- [ ] Mat: create the repo, turn on Pages, do SETUP.md steps 1–3, and send Claude the /exec URL to put in config.js.
+- [x] Repo, Pages, Sheet + script, web app deployed (Execute as mathew.t.graham@gmail.com, Anyone). Deployment description "Vinyl Vault 1.0.0". Future code updates: Manage deployments > edit > New version, never New deployment.
 - [ ] Ideas not built yet: wishlists, barcode scanning, bulk "refresh all values", Discogs collection import, play-history view per record.
 - Discogs rate limit is 60 req/min per token. Bulk value refresh would need throttling.
