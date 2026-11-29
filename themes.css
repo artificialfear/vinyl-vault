@@ -387,3 +387,23 @@ body.glitching .fx-track { animation-duration: .36s; background: rgba(255,255,25
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
   body.glitching main, body.glitching .topbar { animation: none !important; }
 }
+
+/* ---- 1.6.0 views: theme touches ---- */
+[data-theme="vhs"] .view-btn, [data-theme="vhs"] .vi-title, [data-theme="vhs"] .tl-decade-head { text-transform: uppercase; }
+[data-theme="vhs"] .flow-item, [data-theme="vhs"] .flip-sleeve { border-radius: 2px; }
+[data-theme="vhs"] .wax-big { text-shadow: 3px 0 var(--accent), -3px 0 var(--accent-2); }
+[data-theme="hifi"] .view-switch, [data-theme="hifi"] .tl-chart, [data-theme="hifi"] .pick-card, [data-theme="hifi"] .flip-front-lip { --text: #17191c; --muted: #42464c; color: var(--text); background: linear-gradient(180deg, #eceef0, #c7cacd); border-color: #7c8086; }
+[data-theme="hifi"] .view-btn.active { background: linear-gradient(180deg, #ffd36a, #ffb000); color: #1a1200; }
+[data-theme="hifi"] .tl-bar-fill { background: #ffb000; box-shadow: 0 0 8px rgba(255,176,0,.6); }
+[data-theme="hifi"] .reel-window { background: #140d03; box-shadow: inset 0 0 0 4px #8f9398, 0 12px 30px rgba(0,0,0,.5); }
+[data-theme="hifi"] #modal.wax-modal { background: #140d03; color: #ffb000; }
+[data-theme="hifi"] #modal.wax-modal .wax-sub, [data-theme="hifi"] #modal.wax-modal .wax-month-l { color: #d9b46a; }
+[data-theme="hifi"] .wax-big { font-family: "DSEG14", monospace; font-size: clamp(1.6rem, 8vw, 2.6rem); text-shadow: 0 0 10px rgba(255,176,0,.7); }
+[data-theme="crate"] .flip-front-lip { background: repeating-linear-gradient(90deg, rgba(0,0,0,.06) 0 2px, transparent 2px 7px), linear-gradient(180deg, #8a6236, #5e3f20); border-color: #4a3018; }
+[data-theme="crate"] .wall { box-shadow: 0 0 0 6px #5e3f20, 0 10px 24px rgba(60,40,15,.35); }
+[data-theme="mixtape"] .wax-big, [data-theme="mixtape"] .pick-title, [data-theme="mixtape"] .vi-title { font-weight: 700; }
+[data-theme="mixtape"] .tl-decade-head { font-size: 1.9rem; }
+[data-theme="synthwave"] .flow-item.front, [data-theme="synthwave"] .flip-sleeve.front { box-shadow: 0 0 0 2px var(--accent), 0 0 30px rgba(255,42,109,.6); }
+[data-theme="synthwave"] .tl-bar-fill { background: linear-gradient(180deg, var(--accent-3), var(--accent)); box-shadow: 0 0 10px rgba(255,42,109,.6); }
+[data-theme="synthwave"] .wax-big { font-family: "Righteous", sans-serif; text-shadow: 0 0 14px var(--accent); }
+[data-theme="synthwave"] .venn-mid { box-shadow: 0 0 18px rgba(255,42,109,.6); }

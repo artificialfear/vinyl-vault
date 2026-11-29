@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 — 2026-11-29
+- New ways to see your collection (switcher above the records, in My Crate and Family): Grid, Crate Flip (flip through a 3D bin), Cover Wall (edge-to-edge covers, three tile sizes), Flow (an iPod-style carousel) and Timeline (by decade and year, with a chart to jump around).
+- My Crate's toolbar is one row now: search, shelf and sort live in "Filter & sort", with chips showing any active filters. Refresh moved to More….
+- New Spin tab:
+  - What should I spin? picks a record for you, leaning toward ones you haven't played in a while. It spins a reel and lands on one, ready to play.
+  - Year in Wax: a story-style recap of your year (spins by month, most played, top artist, decade and label, oldest record, collection value).
+  - Family overlap: compare crates with anyone in the family. See what you both have and what only one of you has.
+
 ## 1.5.1 — 2026-11-29
 - My Crate shows just two stats, record count and estimated value, in one row. Spin counts are still on each record, and price paid is in each record's details.
 

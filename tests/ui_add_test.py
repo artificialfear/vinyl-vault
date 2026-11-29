@@ -209,7 +209,7 @@ def main():
         page.wait_for_selector('#toast.show:has-text("Done.")', timeout=20000)
 
         # ---- More menu
-        page.click('text=More…')
+        page.click('.more-btn')
         page.wait_for_selector('.menu-item:has-text("Fill in missing details")')
         page.screenshot(path=os.path.join(SHOTS, '18-more.png'))
         check(True, 'More menu lists bulk actions')

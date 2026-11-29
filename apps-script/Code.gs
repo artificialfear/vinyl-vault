@@ -14,7 +14,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.3.0';
+var VV_VERSION = '1.4.0';
 
 var SHEETS = {
   records: {
@@ -88,6 +88,8 @@ function handle_(req) {
       return withLock_(function () { return deleteRecord_(req.owner, req.id); });
     case 'spin':
       return withLock_(function () { return spinRecord_(req.owner, req.id); });
+    case 'myPlays':
+      return { ok: true, plays: myPlays_(req.owner) };
     case 'unspin':
       return withLock_(function () { return unspinRecord_(req.owner, req.id); });
     case 'discogsSearch':
@@ -327,6 +329,17 @@ function unspinRecord_(owner, id) {
   rec.updatedAt = nowIso_();
   writeRecordRow_(found.rowIndex, rec);
   return { ok: true, record: normalizeRecord_(rec) };
+}
+
+/** The caller's listening log (newest last), for Year in Wax. Capped to the latest 5,000 plays. */
+function myPlays_(owner) {
+  owner = requireMember_(owner);
+  var out = [];
+  readTable_('plays').forEach(function (p) {
+    if (unescape_(p.owner) !== owner || !p.recordId) return;
+    out.push({ recordId: String(p.recordId), playedAt: p.playedAt instanceof Date ? p.playedAt.toISOString() : String(p.playedAt) });
+  });
+  return out.slice(-5000);
 }
 
 function findRecordRow_(id) {

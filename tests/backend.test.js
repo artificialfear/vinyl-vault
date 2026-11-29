@@ -256,6 +256,20 @@ test('unspin removes the latest play and restores previous lastPlayed', () => {
   void first;
 });
 
+test('myPlays returns only the caller\'s plays', () => {
+  const ctx = withMembers(env(), 'Mat', 'Chris');
+  const a = addRec(ctx, 'Mat', { artist: 'A', title: 'One' }).record.id;
+  const b = addRec(ctx, 'Chris', { artist: 'B', title: 'Two' }).record.id;
+  call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id: a });
+  call(ctx, { code: CODE, action: 'spin', owner: 'Mat', id: a });
+  call(ctx, { code: CODE, action: 'spin', owner: 'Chris', id: b });
+  const out = call(ctx, { code: CODE, action: 'myPlays', owner: 'Mat' });
+  assert.ok(out.ok, out.error);
+  assert.strictEqual(out.plays.length, 2);
+  assert.ok(out.plays.every(p => p.recordId === a && p.playedAt));
+  assert.match(call(ctx, { code: CODE, action: 'myPlays', owner: 'Nobody' }).error, /Pick your name/);
+});
+
 test('delete: owner only, removes the right row', () => {
   const ctx = withMembers(env(), 'Mat', 'Chris');
   const a = addRec(ctx, 'Mat', { artist: 'A', title: 'One' }).record.id;

@@ -35,6 +35,13 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
   - Link previews are cached per URL by iMessage and others; changing og.jpg may not show on links that were already shared.
 - `tests/ui_theme_test.py`: picker, every theme × desktop/mobile (crate, detail, Now Playing, family, add, empty), reduced motion, and a guard that themes.css actually loads (it once silently didn't).
 
+- Views + Spin tab (1.6.0), decided with Mat 2026-11-29: views Crate Flip, Cover Wall, Coverflow, Timeline (plus Grid) in a switcher in My Crate and Family, remembered per device (vv.view.mine / vv.view.family). Mat chose to put search inside Filter & sort, so My Crate's toolbar is one row. Fourth tab "Spin" holds all three extras.
+  - Carousel views render a window of records only (crate -3..+9, flow ±8) and remember the record they're on in state.viewPos, so re-renders don't reset them. Shared input handling: attachNav (wheel, swipe, arrow keys) + navBar (arrows + range slider).
+  - Picker weight: never played = 10; otherwise 1 + days since last play / 14 (cap 12); played within a day = 0.05. It avoids repeating the last pick.
+  - Year in Wax uses a new backend action `myPlays` (Plays rows for the owner, latest 5,000). The story uses #modal with .wax-modal.
+  - Family overlap matches albums by normalized artist + title (not Discogs id), so different pressings count as "both".
+- `tests/ui_views_test.py` covers all of the above (seeded Math.random for the picker, mobile + desktop, theme screenshots, reduced motion).
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.

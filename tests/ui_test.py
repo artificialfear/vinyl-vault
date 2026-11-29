@@ -134,12 +134,14 @@ def main():
             page.wait_for_timeout(300)
             page.screenshot(path=os.path.join(SHOTS, '03-crate-%s.png' % label), full_page=True)
 
-            page.fill('input[type=search]', 'gojira')
+            page.click('.filter-btn')
+            page.fill('.sheet input[type=search]', 'gojira')
             check(page.locator('.card').count() == 1, 'search filters crate')
-            page.fill('input[type=search]', '')
-            page.select_option('select[aria-label=Shelf]', 'Crate B')
+            page.fill('.sheet input[type=search]', '')
+            page.select_option('.sheet select[aria-label=Shelf]', 'Crate B')
             check(page.locator('.card').count() == 2, 'shelf filter')
-            page.select_option('select[aria-label=Shelf]', '')
+            page.click('.sheet >> text=Clear filters')
+            page.click('.sheet >> text=Done')
 
             # Detail + spin
             page.click('.card:has-text("Lateralus")')
@@ -235,7 +237,7 @@ def main():
         pg.reload()
         pg.wait_for_selector('.card')
         check(pg.locator('.card').count() == 2, 'stays signed in after reload (no passcode prompt)')
-        pg.click('text=More…')
+        pg.click('.more-btn')
         pg.click('.menu-item:has-text("Invite family")')
         pg.wait_for_selector('dialog[open] input[aria-label="Invite link"]')
         link = pg.input_value('input[aria-label="Invite link"]')

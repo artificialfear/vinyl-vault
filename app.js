@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.5.1';
+  var APP_VERSION = '1.6.0';
   var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
   var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
   var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -40,8 +40,8 @@
     discogs: false,
     loaded: false,
     view: 'mine',
-    mine: { q: '', sort: store.get('sortMine', 'artist'), shelf: '' },
-    family: { q: '', sort: 'artist', member: '' },
+    mine: { q: '', sort: store.get('sortMine', 'artist'), shelf: '', view: store.get('view.mine', 'grid') },
+    family: { q: '', sort: 'artist', member: '', view: store.get('view.family', 'grid') },
     add: { method: store.get('addMethod', 'search'), q: '', results: null, searching: false, quick: store.get('quickAdd', false) },
     bulk: null
   };
@@ -209,6 +209,7 @@
 
     if (state.view === 'mine') app.appendChild(renderMine());
     else if (state.view === 'family') app.appendChild(renderFamily());
+    else if (state.view === 'spin') app.appendChild(renderSpin());
     else app.appendChild(renderAdd());
   }
 
@@ -345,8 +346,22 @@
 
   function myRecords() { return state.records.filter(function (r) { return r.owner === state.me; }); }
 
+  var VIEWS = [
+    { id: 'grid', label: 'Grid', icon: '▦' },
+    { id: 'crate', label: 'Crate', icon: '⧉' },
+    { id: 'wall', label: 'Wall', icon: '▩' },
+    { id: 'flow', label: 'Flow', icon: '⟛' },
+    { id: 'timeline', label: 'Timeline', icon: '⋯' }
+  ];
+
+  function filteredMine() {
+    var M = state.mine;
+    return sortRecords(myRecords().filter(function (r) { return matches(r, M.q) && (!M.shelf || r.shelf === M.shelf); }), M.sort);
+  }
+
   function renderMine() {
     var mine = myRecords();
+    var M = state.mine;
     var wrap = h('div');
 
     var value = 0;
@@ -356,35 +371,311 @@
       stat(counterEl(mine.length), mine.length === 1 ? T('countLabel').replace(/s(\b| )/, '$1') : T('countLabel'), 'stat-count'),
       stat(moneyShort(value), 'est. value', 'stat-value')));
 
-    var shelves = uniqueShelves(mine);
-    var grid = h('div');
-    var shelfSel = h('select', { 'aria-label': 'Shelf', onchange: function () { state.mine.shelf = shelfSel.value; drawGrid(); } },
-      h('option', { value: '', text: 'All shelves' }),
-      shelves.map(function (s) { var o = h('option', { value: s, text: s }); if (s === state.mine.shelf) o.selected = true; return o; }));
-
-    wrap.appendChild(h('div', { class: 'toolbar' },
-      searchBox(state.mine.q, 'Search my crate', function (v) { state.mine.q = v; drawGrid(); }),
-      shelves.length ? shelfSel : null,
-      sortSelect(state.mine.sort, function (v) { state.mine.sort = v; store.set('sortMine', v); drawGrid(); }),
-      h('button', { class: 'btn', type: 'button', text: '⟳', title: 'Refresh', 'aria-label': 'Refresh', onclick: function () { loadAll().then(function () { toast('Up to date'); }); } }),
-      h('button', { class: 'btn', type: 'button', text: 'More…', onclick: openMore })));
-    wrap.appendChild(grid);
-
-    function drawGrid() {
-      clear(grid);
-      var list = mine.filter(function (r) { return matches(r, state.mine.q) && (!state.mine.shelf || r.shelf === state.mine.shelf); });
-      if (!mine.length) {
-        grid.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), T('emptyBody'),
-          h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'button', text: '+ Add a record', onclick: function () { setView('add'); } }))));
-        return;
-      }
-      if (!list.length) { grid.appendChild(h('div', { class: 'empty', text: 'No records match that search.' })); return; }
-      var g = h('div', { class: 'grid' });
-      sortRecords(list, state.mine.sort).forEach(function (r) { g.appendChild(card(r, false)); });
-      grid.appendChild(g);
+    if (!mine.length) {
+      wrap.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), T('emptyBody'),
+        h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn primary', type: 'button', text: '+ Add a record', onclick: function () { setView('add'); } }))));
+      return wrap;
     }
-    drawGrid();
+
+    var active = (M.q ? 1 : 0) + (M.shelf ? 1 : 0);
+    wrap.appendChild(h('div', { class: 'toolbar compact' },
+      viewSwitcher('mine'),
+      h('button', { class: 'btn filter-btn', type: 'button', onclick: function () { openFilterSheet(); } },
+        '⚲ Filter & sort', active ? h('span', { class: 'badge', text: String(active) }) : null),
+      h('button', { class: 'btn more-btn', type: 'button', 'aria-label': 'More', onclick: openMore },
+        h('span', { class: 'more-label', text: 'More…' }), h('span', { class: 'more-dots', 'aria-hidden': 'true', text: '⋯' }))));
+
+    var chips = [];
+    if (M.q) chips.push(filterChip('“' + M.q + '”', function () { M.q = ''; render(); }));
+    if (M.shelf) chips.push(filterChip('Shelf: ' + M.shelf, function () { M.shelf = ''; render(); }));
+    if (chips.length) wrap.appendChild(h('div', { class: 'chips filter-chips' }, chips, h('span', { class: 'small muted', text: 'Sorted by ' + SORTS[M.sort].toLowerCase() })));
+
+    var list = filteredMine();
+    if (!list.length) { wrap.appendChild(h('div', { class: 'empty', text: 'No records match those filters.' })); return wrap; }
+    wrap.appendChild(renderCollection(list, M.view || 'grid', { key: 'mine', showOwner: false }));
     return wrap;
+  }
+
+  function filterChip(text, onRemove) {
+    return h('button', { type: 'button', class: 'chip text-only filter-chip', 'aria-label': 'Remove filter ' + text, onclick: onRemove }, text, h('span', { 'aria-hidden': 'true', text: ' ✕' }));
+  }
+
+  function viewSwitcher(tabKey) {
+    var S = state[tabKey];
+    var seg = h('div', { class: 'view-switch', role: 'tablist', 'aria-label': 'Display style' });
+    VIEWS.forEach(function (v) {
+      seg.appendChild(h('button', {
+        type: 'button', role: 'tab', class: 'view-btn' + ((S.view || 'grid') === v.id ? ' active' : ''), 'aria-selected': (S.view || 'grid') === v.id ? 'true' : 'false',
+        title: v.label, onclick: function () { if (S.view !== v.id) { S.view = v.id; store.set('view.' + tabKey, v.id); glitch(); render(); } }
+      }, h('span', { class: 'vi', 'aria-hidden': 'true', text: v.icon }), h('span', { class: 'vl', text: v.label })));
+    });
+    return seg;
+  }
+
+  function openFilterSheet() {
+    var M = state.mine;
+    var mine = myRecords();
+    var q = h('input', { type: 'search', placeholder: 'Search artist, title, label…', value: M.q, 'aria-label': 'Search my crate' });
+    q.addEventListener('input', function () { M.q = q.value; render(); });
+    var shelves = uniqueShelves(mine);
+    var shelfSel = h('select', { 'aria-label': 'Shelf' }, h('option', { value: '', text: 'All shelves' }),
+      shelves.map(function (s) { var o = h('option', { value: s, text: s }); if (s === M.shelf) o.selected = true; return o; }));
+    shelfSel.addEventListener('change', function () { M.shelf = shelfSel.value; render(); });
+    var sortSel = sortSelect(M.sort, function (v) { M.sort = v; store.set('sortMine', v); render(); });
+    var count = h('div', { class: 'small muted' });
+    function updateCount() { var n = filteredMine().length; count.textContent = n + ' of ' + mine.length + ' record' + (mine.length === 1 ? '' : 's') + ' showing'; }
+    q.addEventListener('input', updateCount); shelfSel.addEventListener('change', updateCount);
+    updateCount();
+    showModal(h('div', { class: 'sheet' },
+      h('div', { class: 'modal-head' }, h('h2', { text: 'Filter & sort' }),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal })),
+      h('div', { class: 'form-grid' },
+        h('div', { class: 'field span-all' }, h('label', { text: 'Search' }), q),
+        shelves.length ? h('div', { class: 'field' }, h('label', { text: 'Shelf' }), shelfSel) : null,
+        h('div', { class: 'field' }, h('label', { text: 'Sort' }), sortSel)),
+      h('p', { class: 'small muted', text: 'Timeline always runs by year. Every other view follows this sort.' }),
+      count,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', type: 'button', text: 'Done', onclick: closeModal }),
+        h('button', { class: 'btn ghost', type: 'button', text: 'Clear filters', onclick: function () { M.q = ''; M.shelf = ''; q.value = ''; shelfSel.value = ''; updateCount(); render(); } }))));
+    setTimeout(function () { q.focus(); }, 60);
+  }
+
+  /* ---------------- Collection views ---------------- */
+
+  function renderCollection(list, view, opts) {
+    if (view === 'crate') return crateFlipView(list, opts);
+    if (view === 'wall') return coverWallView(list, opts);
+    if (view === 'flow') return coverflowView(list, opts);
+    if (view === 'timeline') return timelineView(list, opts);
+    var g = h('div', { class: 'grid' });
+    list.forEach(function (r) { g.appendChild(card(r, opts.showOwner)); });
+    return g;
+  }
+
+  function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+
+  /** Remember which record a carousel view was on, so re-renders (closing a record, syncing) don't jump back to the start. */
+  function startIndex(key, list) {
+    var id = (state.viewPos || {})[key];
+    var i = id ? list.findIndex(function (r) { return r.id === id; }) : -1;
+    return i < 0 ? 0 : i;
+  }
+  function savePos(key, r) { state.viewPos = state.viewPos || {}; state.viewPos[key] = r && r.id; }
+
+  /** Shared input handling for the carousel views: wheel, swipe/drag, arrow keys. */
+  function attachNav(el, go, axis) {
+    var lastWheel = 0;
+    el.addEventListener('wheel', function (e) {
+      var d = axis === 'x' ? (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) : e.deltaY;
+      if (Math.abs(d) < 4) return;
+      e.preventDefault();
+      var now = Date.now();
+      if (now - lastWheel < 110) return;
+      lastWheel = now;
+      go(d > 0 ? 1 : -1, true);
+    }, { passive: false });
+    var sx = null, sy = null, moved = false;
+    el.addEventListener('pointerdown', function (e) { sx = e.clientX; sy = e.clientY; moved = false; });
+    el.addEventListener('pointerup', function (e) {
+      if (sx === null) return;
+      var dx = e.clientX - sx, dy = e.clientY - sy;
+      sx = null;
+      var d = axis === 'x' ? dx : (Math.abs(dy) > Math.abs(dx) ? dy : dx);
+      if (Math.abs(d) > 30) {
+        moved = true;
+        var steps = axis === 'x' ? Math.max(1, Math.round(Math.abs(d) / 70)) : 1;
+        go((d < 0 ? 1 : -1) * steps, true);
+      }
+    });
+    el.addEventListener('click', function (e) { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+    el.tabIndex = 0;
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(1, true); }
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(-1, true); }
+      else if (e.key === 'Home') { e.preventDefault(); go(-1e6, true); }
+      else if (e.key === 'End') { e.preventDefault(); go(1e6, true); }
+    });
+  }
+
+  function navBar(list, getIdx, go, info) {
+    var slider = h('input', { type: 'range', min: '0', max: String(Math.max(0, list.length - 1)), value: String(getIdx()), 'aria-label': 'Jump through the collection', class: 'nav-slider' });
+    slider.addEventListener('input', function () { go(parseInt(slider.value, 10) - getIdx(), false); });
+    var bar = h('div', { class: 'nav-bar' },
+      h('button', { class: 'btn nav-arrow', type: 'button', 'aria-label': 'Previous record', text: '◀', onclick: function () { go(-1, true); } }),
+      slider,
+      h('button', { class: 'btn nav-arrow', type: 'button', 'aria-label': 'Next record', text: '▶', onclick: function () { go(1, true); } }));
+    bar.update = function () { slider.value = String(getIdx()); };
+    return bar;
+  }
+
+  function infoBlock() {
+    var title = h('div', { class: 'vi-title' }), artist = h('div', { class: 'vi-artist' }), meta = h('div', { class: 'vi-meta small muted' });
+    var el = h('div', { class: 'view-info', 'aria-live': 'polite' }, title, artist, meta);
+    el.set = function (r, i, n, showOwner) {
+      title.textContent = r.title; artist.textContent = r.artist;
+      meta.textContent = [(i + 1) + ' / ' + n, showOwner ? r.owner : '', r.year, r.mediaGrade].filter(Boolean).join(' · ');
+    };
+    return el;
+  }
+
+  /* Crate Flip: a 3D bin you flip through, front record facing you. */
+  function crateFlipView(list, opts) {
+    var key = opts.key + ':crate';
+    var idx = clamp(startIndex(key, list), 0, list.length - 1);
+    var stage = h('div', { class: 'flip-stage', 'aria-label': 'Crate. Swipe or use the arrow keys to flip records.' });
+    var bin = h('div', { class: 'flip-bin' }, stage, h('div', { class: 'flip-front-lip', 'aria-hidden': 'true' }));
+    var info = infoBlock();
+    var nodes = {};
+    function sleeve(i) {
+      var r = list[i];
+      var el = h('button', { type: 'button', class: 'flip-sleeve', 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl));
+      el.addEventListener('click', function () { if (i === idx) openDetail(r.id); else go(i - idx, true); });
+      return el;
+    }
+    function layout() {
+      var lo = idx - 3, hi = idx + 9;
+      Object.keys(nodes).forEach(function (k) { var i = +k; if (i < lo || i > hi) { nodes[k].remove(); delete nodes[k]; } });
+      for (var i = Math.max(0, lo); i <= Math.min(list.length - 1, hi); i++) {
+        if (!nodes[i]) { nodes[i] = sleeve(i); stage.appendChild(nodes[i]); }
+        var d = i - idx, el = nodes[i], t, o = 1, z = 100 - Math.abs(d);
+        if (d === 0) t = 'translate3d(0,0,0) rotateX(-6deg)';
+        else if (d > 0) { t = 'translate3d(0,' + (-d * 7) + '%,' + (-d * 34) + 'px) rotateX(-' + (6 + d * 1.5) + 'deg)'; o = d > 7 ? 0 : 1; }
+        else { t = 'translate3d(0,' + (34 + -d * 10) + '%,' + (60 - d * 20) + 'px) rotateX(-72deg)'; o = d < -1 ? 0 : .9; z = 120 + d; }
+        el.style.transform = t; el.style.opacity = o; el.style.zIndex = z;
+        el.style.filter = d > 0 ? 'brightness(' + Math.max(.35, 1 - d * .11) + ')' : '';
+        el.classList.toggle('front', d === 0);
+        el.tabIndex = d === 0 ? 0 : -1;
+      }
+      info.set(list[idx], idx, list.length, opts.showOwner);
+      nav.update();
+      savePos(key, list[idx]);
+    }
+    function go(step) {
+      var n = clamp(idx + step, 0, list.length - 1);
+      if (n === idx) return;
+      idx = n; layout();
+    }
+    var nav = navBar(list, function () { return idx; }, go);
+    attachNav(bin, go, 'y');
+    var wrap = h('div', { class: 'view view-crate' }, bin, info, nav,
+      h('p', { class: 'view-hint small muted', text: 'Swipe, scroll or use the arrows to flip. Tap the front record to open it.' }));
+    layout();
+    return wrap;
+  }
+
+  /* Cover Wall: edge-to-edge covers, no text. */
+  function coverWallView(list, opts) {
+    var size = store.get('wallSize', 'm');
+    var wall = h('div', { class: 'wall wall-' + size });
+    list.forEach(function (r) {
+      var tile = h('button', { type: 'button', class: 'wall-tile', title: r.title + ' · ' + r.artist + (opts.showOwner ? ' · ' + r.owner : ''), 'aria-label': r.title + ' by ' + r.artist },
+        coverEl(r.coverUrl), h('span', { class: 'wall-cap' }, h('b', { text: r.title }), h('span', { text: r.artist })));
+      if (opts.showOwner) tile.appendChild(h('span', { class: 'wall-owner', style: 'background:' + cssColor(memberColor(r.owner)), text: initials(r.owner) }));
+      tile.addEventListener('click', function () { openDetail(r.id); });
+      wall.appendChild(tile);
+    });
+    var sizes = h('div', { class: 'chips wall-sizes' }, h('span', { class: 'small muted', text: 'Tile size' }),
+      [['s', 'S'], ['m', 'M'], ['l', 'L']].map(function (p) {
+        return h('button', { type: 'button', class: 'chip text-only' + (size === p[0] ? ' active' : ''), text: p[1], 'aria-label': 'Tile size ' + p[1],
+          onclick: function () { store.set('wallSize', p[0]); render(); } });
+      }));
+    return h('div', { class: 'view view-wall' }, sizes, wall);
+  }
+
+  /* Coverflow: one cover faces you, the rest angle away with reflections. */
+  function coverflowView(list, opts) {
+    var key = opts.key + ':flow';
+    var idx = clamp(startIndex(key, list), 0, list.length - 1);
+    var stage = h('div', { class: 'flow-stage', 'aria-label': 'Coverflow. Swipe or use the arrow keys.' });
+    var info = infoBlock();
+    var nodes = {};
+    function item(i) {
+      var r = list[i];
+      var el = h('button', { type: 'button', class: 'flow-item', 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl));
+      el.addEventListener('click', function () { if (i === idx) openDetail(r.id); else go(i - idx); });
+      return el;
+    }
+    function layout() {
+      var w = stage.clientWidth || 360;
+      var S = Math.min(260, Math.max(150, w * 0.42));
+      stage.style.setProperty('--S', S + 'px');
+      var lo = idx - 8, hi = idx + 8;
+      Object.keys(nodes).forEach(function (k) { var i = +k; if (i < lo || i > hi) { nodes[k].remove(); delete nodes[k]; } });
+      for (var i = Math.max(0, lo); i <= Math.min(list.length - 1, hi); i++) {
+        if (!nodes[i]) { nodes[i] = item(i); stage.appendChild(nodes[i]); }
+        var d = i - idx, a = Math.abs(d), sgn = d < 0 ? -1 : 1, el = nodes[i];
+        var x = d === 0 ? 0 : sgn * (S * 0.58 + (a - 1) * S * 0.26);
+        el.style.transform = d === 0 ? 'translateX(-50%) translateZ(60px)' : 'translateX(calc(-50% + ' + x + 'px)) translateZ(' + (-a * 30) + 'px) rotateY(' + (-sgn * 58) + 'deg)';
+        el.style.zIndex = 100 - a;
+        el.style.opacity = a > 7 ? 0 : 1;
+        el.classList.toggle('front', d === 0);
+        el.tabIndex = d === 0 ? 0 : -1;
+      }
+      info.set(list[idx], idx, list.length, opts.showOwner);
+      nav.update();
+      savePos(key, list[idx]);
+    }
+    function go(step) {
+      var n = clamp(idx + step, 0, list.length - 1);
+      if (n === idx) return;
+      idx = n; layout();
+    }
+    var nav = navBar(list, function () { return idx; }, go);
+    attachNav(stage, go, 'x');
+    var wrap = h('div', { class: 'view view-flow' }, stage, info, nav);
+    requestAnimationFrame(layout);
+    state.relayout = layout;
+    layout();
+    return wrap;
+  }
+
+  /* Timeline: by decade and year, with a bar chart to jump around. */
+  function recYear(r) { var y = parseInt(String(r.year || '').slice(0, 4), 10); return y >= 1900 && y <= 2100 ? y : null; }
+
+  function timelineView(list, opts) {
+    var byDecade = {}, undated = [];
+    list.forEach(function (r) {
+      var y = recYear(r);
+      if (!y) { undated.push(r); return; }
+      var d = Math.floor(y / 10) * 10;
+      (byDecade[d] = byDecade[d] || {});
+      (byDecade[d][y] = byDecade[d][y] || []).push(r);
+    });
+    var decades = Object.keys(byDecade).map(Number).sort(function (a, b) { return a - b; });
+    var counts = decades.map(function (d) { return Object.keys(byDecade[d]).reduce(function (n, y) { return n + byDecade[d][y].length; }, 0); });
+    var max = Math.max.apply(null, counts.concat([1]));
+    var sections = {};
+    var chart = h('div', { class: 'tl-chart', role: 'list', 'aria-label': 'Records per decade' });
+    decades.forEach(function (d, i) {
+      chart.appendChild(h('button', { type: 'button', class: 'tl-bar', role: 'listitem', 'aria-label': d + 's: ' + counts[i] + ' records', onclick: function () { sections[d].scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }); } },
+        h('span', { class: 'tl-bar-n', text: String(counts[i]) }),
+        h('span', { class: 'tl-bar-fill', style: 'height:' + Math.max(6, Math.round(counts[i] / max * 100)) + '%' }),
+        h('span', { class: 'tl-bar-label', text: "'" + String(d).slice(2) + 's' })));
+    });
+    var body = h('div', { class: 'tl-body' });
+    function row(label, recs) {
+      var covers = h('div', { class: 'tl-covers' });
+      recs.forEach(function (r) {
+        var b = h('button', { type: 'button', class: 'tl-cover', title: r.title + ' · ' + r.artist, 'aria-label': r.title + ' by ' + r.artist }, coverEl(r.coverUrl));
+        if (opts.showOwner) b.appendChild(h('span', { class: 'wall-owner', style: 'background:' + cssColor(memberColor(r.owner)), text: initials(r.owner) }));
+        b.addEventListener('click', function () { openDetail(r.id); });
+        covers.appendChild(b);
+      });
+      return h('div', { class: 'tl-row' }, h('div', { class: 'tl-year', text: label }), covers);
+    }
+    decades.forEach(function (d, i) {
+      var sec = h('section', { class: 'tl-decade' },
+        h('h3', { class: 'tl-decade-head' }, h('span', { text: d + 's' }), h('small', { class: 'muted', text: counts[i] + ' record' + (counts[i] === 1 ? '' : 's') })));
+      Object.keys(byDecade[d]).map(Number).sort(function (a, b) { return a - b; }).forEach(function (y) {
+        sec.appendChild(row(String(y), byDecade[d][y].sort(function (a, b) { return sortKeyArtist(a.artist).localeCompare(sortKeyArtist(b.artist)); })));
+      });
+      sections[d] = sec;
+      body.appendChild(sec);
+    });
+    if (undated.length) body.appendChild(h('section', { class: 'tl-decade' }, h('h3', { class: 'tl-decade-head' }, h('span', { text: 'Year unknown' }), h('small', { class: 'muted', text: String(undated.length) })), row('?', undated)));
+    var summary = decades.length ? 'Spanning ' + decades[0] + 's to ' + decades[decades.length - 1] + 's' + (counts.length ? ' · most from the ' + decades[counts.indexOf(max)] + 's' : '') : 'No release years yet. Add years to see your timeline.';
+    return h('div', { class: 'view view-timeline' }, h('p', { class: 'small muted tl-summary', text: summary }), decades.length ? chart : null, body);
   }
 
   function stat(big, label, cls) {
@@ -461,18 +752,290 @@
           state.family.q ? 'No one in the family owns a record matching “' + state.family.q + '”.' : 'This crate is empty.'));
         return;
       }
-      var g = h('div', { class: 'grid' });
-      sortRecords(list, state.family.sort).forEach(function (r) { g.appendChild(card(r, !state.family.member)); });
-      grid.appendChild(g);
+      grid.appendChild(renderCollection(sortRecords(list, state.family.sort), state.family.view || 'grid', { key: 'family:' + (state.family.member || 'all'), showOwner: !state.family.member }));
     }
 
     wrap.appendChild(h('div', { class: 'toolbar' },
       searchBox(state.family.q, 'Who has it? Search every crate', function (v) { state.family.q = v; drawGrid(); }),
       sortSelect(state.family.sort, function (v) { state.family.sort = v; drawGrid(); })));
+    wrap.appendChild(h('div', { class: 'toolbar compact' }, viewSwitcher('family')));
     wrap.appendChild(chips);
     wrap.appendChild(grid);
     drawChips();
     drawGrid();
+    return wrap;
+  }
+
+  /* ---------------- Spin tab: picker, Year in Wax, Family overlap ---------------- */
+
+  function renderSpin() {
+    var S = state.spinTab || (state.spinTab = { section: 'pick' });
+    var wrap = h('div', { class: 'spin-wrap' });
+    wrap.appendChild(h('div', { class: 'seg spin-seg', role: 'tablist' },
+      [['pick', 'What should I spin?'], ['wax', 'Year in Wax'], ['overlap', 'Family overlap']].map(function (p) {
+        return h('button', { type: 'button', role: 'tab', class: 'seg-btn' + (S.section === p[0] ? ' active' : ''), 'aria-selected': S.section === p[0] ? 'true' : 'false', text: p[1],
+          onclick: function () { if (S.section !== p[0]) { S.section = p[0]; glitch(); render(); } } });
+      })));
+    if (S.section === 'wax') wrap.appendChild(renderWaxIntro());
+    else if (S.section === 'overlap') wrap.appendChild(renderOverlap());
+    else wrap.appendChild(renderPicker());
+    return wrap;
+  }
+
+  /* What should I spin? */
+
+  function daysSince(iso) { var t = Date.parse(iso || ''); return isNaN(t) ? null : (Date.now() - t) / 864e5; }
+
+  /** Weight: never played = 10, otherwise grows with time since last play (cap 12); played in the last day ≈ excluded. */
+  function spinWeight(r) {
+    var d = daysSince(r.lastPlayed);
+    if (d === null) return 10;
+    if (d < 1) return 0.05;
+    return Math.min(12, 1 + d / 14);
+  }
+
+  function weightedPick(list, avoidId) {
+    var pool = list.length > 1 ? list.filter(function (r) { return r.id !== avoidId; }) : list;
+    var total = pool.reduce(function (n, r) { return n + spinWeight(r); }, 0);
+    var x = Math.random() * total;
+    for (var i = 0; i < pool.length; i++) { x -= spinWeight(pool[i]); if (x <= 0) return pool[i]; }
+    return pool[pool.length - 1];
+  }
+
+  function lastPlayedText(r) {
+    var d = daysSince(r.lastPlayed);
+    if (d === null) return 'Never played. Time to change that.';
+    if (d < 1) return 'Played today';
+    if (d < 2) return 'Last played yesterday';
+    if (d < 30) return 'Last played ' + Math.floor(d) + ' days ago';
+    if (d < 365) return 'Last played ' + Math.floor(d / 30) + ' month' + (Math.floor(d / 30) === 1 ? '' : 's') + ' ago';
+    return 'Last played over a year ago';
+  }
+
+  function renderPicker() {
+    var P = state.picker || (state.picker = { shelf: '', result: null });
+    var mine = myRecords();
+    var wrap = h('div', { class: 'picker' });
+    if (!mine.length) { wrap.appendChild(h('div', { class: 'empty no-signal' }, h('b', { text: T('emptyTitle') }), 'Add some records first, then let the vault pick one for you.')); return wrap; }
+    var shelves = uniqueShelves(mine);
+    var pool = function () { return mine.filter(function (r) { return !P.shelf || r.shelf === P.shelf; }); };
+    var reelWin = h('div', { class: 'reel-window', 'aria-hidden': 'true' });
+    var reel = h('div', { class: 'reel' });
+    reelWin.appendChild(reel);
+    var result = h('div', { class: 'pick-result', 'aria-live': 'polite' });
+    var btn = h('button', { class: 'btn primary pick-btn', type: 'button', text: P.result ? '↻ Pick again' : '🎲 Pick a record' });
+
+    function showResult(r) {
+      clear(result);
+      if (!r) return;
+      result.appendChild(h('div', { class: 'pick-card' },
+        h('div', { class: 'pick-title', text: r.title }),
+        h('div', { class: 'pick-artist', text: r.artist }),
+        h('div', { class: 'small muted', text: [r.year, r.shelf ? 'Shelf: ' + r.shelf : '', lastPlayedText(r)].filter(Boolean).join(' · ') }),
+        h('div', { class: 'actions', style: 'justify-content:center' },
+          h('button', { class: 'btn primary', type: 'button', text: T('spin'), onclick: function () { playRecord(r); } }),
+          h('button', { class: 'btn', type: 'button', text: 'Open', onclick: function () { openDetail(r.id); } }))));
+    }
+
+    function setReelStatic(r) {
+      clear(reel);
+      reel.style.transition = 'none'; reel.style.transform = 'translateY(0)';
+      reel.appendChild(h('div', { class: 'reel-cell' }, r ? coverEl(r.coverUrl) : h('div', { class: 'reel-blank', text: '?' })));
+    }
+
+    function spinReel() {
+      var list = pool();
+      if (!list.length) { toast('No records on that shelf.', true); return; }
+      var pick = weightedPick(list, P.result && P.result.id);
+      btn.disabled = true;
+      clear(result);
+      if (reducedMotion() || list.length === 1) { P.result = pick; setReelStatic(pick); showResult(pick); btn.disabled = false; btn.textContent = '↻ Pick again'; return; }
+      // Build a strip of random covers that ends on the pick, then slide it.
+      var cells = [];
+      for (var i = 0; i < 22; i++) cells.push(list[Math.floor(Math.random() * list.length)]);
+      cells.push(pick);
+      clear(reel);
+      reel.style.transition = 'none'; reel.style.transform = 'translateY(0)';
+      cells.forEach(function (r) { reel.appendChild(h('div', { class: 'reel-cell' }, coverEl(r.coverUrl))); });
+      void reel.offsetHeight;
+      var cellH = reelWin.clientHeight || 220;
+      reel.style.transition = 'transform 2.6s cubic-bezier(.12,.75,.12,1)';
+      reel.style.transform = 'translateY(' + (-(cells.length - 1) * cellH) + 'px)';
+      setTimeout(function () {
+        P.result = pick; showResult(pick); btn.disabled = false; btn.textContent = '↻ Pick again';
+        reelWin.classList.add('landed'); setTimeout(function () { reelWin.classList.remove('landed'); }, 500);
+        if (navigator.vibrate) navigator.vibrate(30);
+      }, 2700);
+    }
+    btn.addEventListener('click', spinReel);
+
+    wrap.appendChild(h('p', { class: 'muted small', style: 'text-align:center;margin:6px 0 12px', text: 'The vault picks for you, leaning toward records you haven’t played in a while.' }));
+    if (shelves.length) {
+      var sel = h('select', { 'aria-label': 'Pick from shelf', class: 'pick-shelf' }, h('option', { value: '', text: 'From: all shelves' }),
+        shelves.map(function (s) { var o = h('option', { value: s, text: 'From: ' + s }); if (s === P.shelf) o.selected = true; return o; }));
+      sel.addEventListener('change', function () { P.shelf = sel.value; });
+      wrap.appendChild(h('div', { style: 'display:flex;justify-content:center;margin-bottom:12px' }, sel));
+    }
+    wrap.appendChild(h('div', { class: 'reel-frame' }, reelWin));
+    wrap.appendChild(h('div', { style: 'text-align:center;margin:16px 0' }, btn));
+    wrap.appendChild(result);
+    setReelStatic(P.result && findRec(P.result.id));
+    if (P.result && findRec(P.result.id)) showResult(findRec(P.result.id));
+    return wrap;
+  }
+
+  /** Log a spin and open Now Playing (shared by the detail view and the picker). */
+  function playRecord(r) {
+    return api('spin', { owner: state.me, id: r.id }).then(function (out) {
+      upsertLocal(out.record);
+      closeModal();
+      render();
+      openNowPlaying(out.record);
+    }).catch(function (err) { toast(err.message, true); throw err; });
+  }
+
+  /* Year in Wax */
+
+  function renderWaxIntro() {
+    var W = state.wax || (state.wax = { year: new Date().getFullYear() });
+    var mine = myRecords();
+    var years = {};
+    years[new Date().getFullYear()] = true;
+    mine.forEach(function (r) { var y = new Date(r.addedAt).getFullYear(); if (y) years[y] = true; });
+    (state.plays || []).forEach(function (p) { var y = new Date(p.playedAt).getFullYear(); if (y) years[y] = true; });
+    var sel = h('select', { 'aria-label': 'Year' }, Object.keys(years).sort().reverse().map(function (y) { var o = h('option', { value: y, text: y }); if (+y === W.year) o.selected = true; return o; }));
+    sel.addEventListener('change', function () { W.year = +sel.value; });
+    var go = h('button', { class: 'btn primary', type: 'button', text: '▶ Play my Year in Wax' });
+    go.addEventListener('click', function () {
+      go.disabled = true; go.textContent = 'Loading your spins…';
+      api('myPlays', { owner: state.me }).then(function (out) { state.plays = out.plays || []; })
+        .catch(function () { state.plays = state.plays || []; toast('Couldn’t load your listening log. Showing collection stats only.', true); })
+        .then(function () { go.disabled = false; go.textContent = '▶ Play my Year in Wax'; openWax(W.year); });
+    });
+    return h('div', { class: 'wax-intro' },
+      h('div', { class: 'wax-disc', 'aria-hidden': 'true' }, h('div', { class: 'np-disc' }, h('div', { class: 'np-label' }))),
+      h('h2', { text: 'Year in Wax' }),
+      h('p', { class: 'muted', text: 'Your year in records: most-played, top artist and decade, what you added, and what the crate is worth. Tap through it like a story.' }),
+      mine.length ? h('div', { class: 'row', style: 'justify-content:center' }, sel, go) : h('p', { class: 'muted', text: 'Add some records to unlock your recap.' }));
+  }
+
+  function topBy(list, keyFn) {
+    var counts = {}, best = null;
+    list.forEach(function (x) { var k = keyFn(x); if (!k) return; counts[k] = (counts[k] || 0) + 1; if (!best || counts[k] > counts[best]) best = k; });
+    return best ? { key: best, n: counts[best] } : null;
+  }
+
+  function buildWax(year) {
+    var mine = myRecords();
+    var byId = {}; mine.forEach(function (r) { byId[r.id] = r; });
+    var plays = (state.plays || []).filter(function (p) { return new Date(p.playedAt).getFullYear() === year && byId[p.recordId]; });
+    var added = mine.filter(function (r) { return new Date(r.addedAt).getFullYear() === year; });
+    var months = new Array(12).fill(0);
+    plays.forEach(function (p) { months[new Date(p.playedAt).getMonth()]++; });
+    var mostId = topBy(plays, function (p) { return p.recordId; });
+    var topArtist = topBy(mine, function (r) { return r.artist; });
+    var topDecade = topBy(mine, function (r) { var y = recYear(r); return y ? Math.floor(y / 10) * 10 + 's' : ''; });
+    var topLabel = topBy(mine, function (r) { return r.label; });
+    var value = mine.reduce(function (n, r) { return n + (Number(r.estValue) || 0); }, 0);
+    var priciest = mine.filter(function (r) { return r.estValue !== '' && Number(r.estValue) > 0; }).sort(function (a, b) { return b.estValue - a.estValue; })[0];
+    var oldest = mine.filter(recYear).sort(function (a, b) { return recYear(a) - recYear(b); })[0];
+    var neverPlayed = mine.filter(function (r) { return !Number(r.spins); });
+    return { year: year, mine: mine, plays: plays, added: added, months: months, most: mostId && { rec: byId[mostId.key], n: mostId.n },
+      topArtist: topArtist, topDecade: topDecade, topLabel: topLabel, value: value, priciest: priciest, oldest: oldest, neverPlayed: neverPlayed };
+  }
+
+  function waxSlides(W) {
+    var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var slides = [];
+    function slide(kicker, big, sub, extra, cls) { slides.push(h('div', { class: 'wax-slide ' + (cls || '') }, h('div', { class: 'wax-kicker', text: kicker }), big, sub ? h('div', { class: 'wax-sub', text: sub }) : null, extra || null)); }
+    function bigText(t) { return h('div', { class: 'wax-big', text: t }); }
+    function coverBig(r) { return h('div', { class: 'wax-cover' }, coverEl(r.coverUrl)); }
+    slide(state.me + '’s', bigText(W.year + ' in Wax'), 'Your year in records. Tap to continue.', null, 'wax-title');
+    slide('The crate', bigText(String(W.mine.length)), W.mine.length === 1 ? 'record in your collection' : 'records in your collection',
+      W.added.length ? h('div', { class: 'wax-sub', text: W.added.length + ' of them came home in ' + W.year + '.' }) : null);
+    if (W.plays.length) {
+      var max = Math.max.apply(null, W.months.concat([1])), busiest = W.months.indexOf(max);
+      slide('Needle drops', bigText(String(W.plays.length)), 'spins logged in ' + W.year + '. Busiest month: ' + MONTHS[busiest] + '.',
+        h('div', { class: 'wax-months' }, W.months.map(function (n, i) {
+          return h('div', { class: 'wax-month' + (i === busiest ? ' top' : '') }, h('span', { class: 'wax-month-bar', style: 'height:' + Math.max(4, Math.round(n / max * 100)) + '%' }), h('span', { class: 'wax-month-l', text: MONTHS[i].charAt(0) }));
+        })));
+    }
+    if (W.most && W.most.rec) slide('Your most played', coverBig(W.most.rec), W.most.rec.title + ' · ' + W.most.rec.artist, h('div', { class: 'wax-sub', text: W.most.n + ' spin' + (W.most.n === 1 ? '' : 's') + ' this year' }));
+    if (W.topArtist && W.topArtist.n > 1) slide('Most collected artist', bigText(W.topArtist.key), W.topArtist.n + ' records in the crate');
+    if (W.topDecade) slide('Your decade', bigText(W.topDecade.key), W.topDecade.n + ' of your records are from the ' + W.topDecade.key + '.');
+    if (W.topLabel && W.topLabel.n > 1) slide('Label loyalty', bigText(W.topLabel.key), W.topLabel.n + ' records on this label');
+    if (W.oldest) slide('The elder statesman', coverBig(W.oldest), 'Your oldest record: ' + W.oldest.title + ' (' + recYear(W.oldest) + ')');
+    if (W.value > 0) slide('The vault is worth', bigText(moneyShort(W.value)), W.priciest ? 'Crown jewel: ' + W.priciest.title + ' at ' + money(W.priciest.estValue) : 'Estimated, based on your values');
+    if (W.neverPlayed.length) slide('Still in the shrink wrap?', bigText(String(W.neverPlayed.length)), W.neverPlayed.length === 1 ? 'record you’ve never logged a spin on' : 'records you’ve never logged a spin on',
+      h('button', { class: 'btn primary', type: 'button', text: 'Pick one for me', onclick: function () { closeModal(); state.spinTab.section = 'pick'; render(); } }));
+    slide('That’s a wrap', bigText('Keep spinning.'), 'See you next year, ' + state.me + '.', null, 'wax-title');
+    return slides;
+  }
+
+  function openWax(year) {
+    var W = buildWax(year);
+    var slides = waxSlides(W);
+    var i = 0;
+    var bars = h('div', { class: 'wax-progress' }, slides.map(function () { return h('span', null, h('i')); }));
+    var stage = h('div', { class: 'wax-stage' });
+    function show() {
+      clear(stage); stage.appendChild(slides[i]);
+      Array.prototype.forEach.call(bars.children, function (b, k) { b.className = k < i ? 'done' : (k === i ? 'now' : ''); });
+      glitch();
+    }
+    function next() { if (i < slides.length - 1) { i++; show(); } else closeModal(); }
+    function prev() { if (i > 0) { i--; show(); } }
+    var box = h('div', { class: 'wax-box', tabindex: '0' }, bars, stage,
+      h('button', { class: 'wax-tap wax-prev', type: 'button', 'aria-label': 'Previous', onclick: prev }),
+      h('button', { class: 'wax-tap wax-next', type: 'button', 'aria-label': 'Next', onclick: next }),
+      h('button', { class: 'icon-btn wax-close', type: 'button', 'aria-label': 'Close', text: '✕', onclick: closeModal }));
+    box.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); } else if (e.key === 'ArrowLeft') prev(); });
+    showModal(box);
+    modal.classList.add('wax-modal');
+    show();
+    setTimeout(function () { box.focus(); }, 50);
+  }
+
+  /* Family overlap */
+
+  function albumKey(r) { return norm(r.artist) + '|' + norm(r.title); }
+
+  function renderOverlap() {
+    var O = state.overlap || (state.overlap = { other: '' });
+    var others = state.members.filter(function (m) { return m.name !== state.me; });
+    var wrap = h('div', { class: 'overlap' });
+    if (!others.length) { wrap.appendChild(h('div', { class: 'empty', text: 'Nobody else is in the vault yet. Send an invite from More… in My Crate.' })); return wrap; }
+    if (!O.other || !others.some(function (m) { return m.name === O.other; })) O.other = others[0].name;
+    wrap.appendChild(h('p', { class: 'muted small', style: 'margin:6px 0 10px', text: 'Compare your crate with someone else’s. Albums match even if you own different pressings.' }));
+    wrap.appendChild(h('div', { class: 'chips' }, others.map(function (m) {
+      return h('button', { type: 'button', class: 'chip' + (O.other === m.name ? ' active' : ''), onclick: function () { O.other = m.name; render(); } }, dot(m.name), m.name);
+    })));
+    var mine = myRecords(), theirs = state.records.filter(function (r) { return r.owner === O.other; });
+    var mineKeys = {}, theirKeys = {};
+    mine.forEach(function (r) { mineKeys[albumKey(r)] = r; });
+    theirs.forEach(function (r) { theirKeys[albumKey(r)] = r; });
+    var both = mine.filter(function (r) { return theirKeys[albumKey(r)]; });
+    var onlyMe = mine.filter(function (r) { return !theirKeys[albumKey(r)]; });
+    var onlyThem = theirs.filter(function (r) { return !mineKeys[albumKey(r)]; });
+    var pct = (mine.length + theirs.length) ? Math.round(both.length * 2 / (mine.length + theirs.length) * 100) : 0;
+    wrap.appendChild(h('div', { class: 'venn', 'aria-hidden': 'true' },
+      h('div', { class: 'venn-c venn-me', style: 'border-color:' + cssColor(memberColor(state.me)) }, h('b', { text: String(onlyMe.length) }), h('span', { text: 'only you' })),
+      h('div', { class: 'venn-mid' }, h('b', { text: String(both.length) }), h('span', { text: 'both' })),
+      h('div', { class: 'venn-c venn-them', style: 'border-color:' + cssColor(memberColor(O.other)) }, h('b', { text: String(onlyThem.length) }), h('span', { text: 'only ' + O.other }))));
+    wrap.appendChild(h('p', { class: 'small muted', style: 'text-align:center', text: 'Taste match: ' + pct + '%' }));
+    function strip(title, recs, sub) {
+      var row = h('div', { class: 'ov-strip' });
+      if (!recs.length) row.appendChild(h('div', { class: 'small muted', text: 'Nothing here.' }));
+      sortRecords(recs, 'artist').forEach(function (r) {
+        var b = h('button', { type: 'button', class: 'ov-item', title: r.title + ' · ' + r.artist }, coverEl(r.coverUrl), h('span', { class: 'ov-t', text: r.title }), h('span', { class: 'ov-a', text: r.artist }));
+        b.addEventListener('click', function () { openDetail(r.id); });
+        row.appendChild(b);
+      });
+      return h('section', { class: 'ov-section' }, h('h3', null, title, h('small', { class: 'muted', text: '  ' + recs.length })), sub ? h('p', { class: 'small muted', text: sub }) : null, row);
+    }
+    wrap.appendChild(strip('You both have', both, 'Twins! Trade notes on pressings.'));
+    wrap.appendChild(strip('Only ' + O.other + ' has', onlyThem, 'Borrow ideas, or gift ideas for you.'));
+    wrap.appendChild(strip('Only you have', onlyMe, 'Gift ideas for ' + O.other + ', or ones to lend.'));
     return wrap;
   }
 
@@ -1149,6 +1712,7 @@
       items.push(item('Update all values', 'Refresh the Discogs price for all ' + linked.length + ' linked records. About ' + Math.max(1, Math.ceil(linked.length * 1.8 / 60)) + ' min.',
         function () { startBulkUpdate(linked.map(function (r) { return r.id; }), 'Updating values'); }, !linked.length));
     }
+    items.push(item('Refresh', 'Pull the latest records from the family Sheet.', function () { loadAll().then(function () { toast('Up to date'); }); }));
     items.push(item('Export CSV', 'Download your crate as a spreadsheet file.', exportCsv, !mine.length));
     items.push(item('Invite family', 'Copy a link that signs family in without the passcode.', openInvite));
     showModal(h('div', null,
@@ -1181,6 +1745,7 @@
   }
   function closeModal() {
     state.openId = null;
+    modal.classList.remove('wax-modal');
     if (state.stopScanner) state.stopScanner();
     var t = document.getElementById('toast');
     if (t.parentNode === modal) document.body.appendChild(t);
@@ -1188,6 +1753,7 @@
   modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
   // Esc closes the dialog natively; make sure the camera stops and the toast comes back out.
   modal.addEventListener('close', function () {
+    modal.classList.remove('wax-modal');
     if (state.stopScanner) state.stopScanner();
     state.openId = null;
     var t = document.getElementById('toast');
@@ -1226,12 +1792,7 @@
       var spinBtn = h('button', { class: 'btn primary spin-btn', type: 'button', text: T('spin') });
       spinBtn.addEventListener('click', function () {
         spinBtn.disabled = true;
-        api('spin', { owner: state.me, id: r.id }).then(function (out) {
-          upsertLocal(out.record);
-          closeModal();
-          render();
-          openNowPlaying(out.record);
-        }).catch(function (err) { toast(err.message, true); spinBtn.disabled = false; });
+        playRecord(r).catch(function () { spinBtn.disabled = false; });
       });
       actions.appendChild(spinBtn);
       actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(r.id, r); } }));
@@ -1655,6 +2216,9 @@
   Array.prototype.forEach.call(document.querySelectorAll('#tabs .tab'), function (b) {
     b.addEventListener('click', function () { setView(b.getAttribute('data-view')); });
   });
+
+  var resizeT = null;
+  window.addEventListener('resize', function () { clearTimeout(resizeT); resizeT = setTimeout(function () { if (state.relayout && document.body.contains(document.querySelector('.flow-stage'))) state.relayout(); }, 120); });
 
   window.VinylVault = { version: APP_VERSION };
 
