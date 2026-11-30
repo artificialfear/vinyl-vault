@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.1 — 2026-11-29 (backend 1.7.1)
+- Movies imported without posters (before movie search was switched on) now get matched to TMDB automatically by the nightly update: poster, director, runtime and genres. It only links a movie when the title matches exactly and the year is within one, so it doesn't guess.
+- A movie with no match gets a **🎬 Find on TMDB** button in its details, so you can pick the right movie yourself.
+
 ## 1.13.0 — 2026-11-29 (needs backend 1.7.0)
 - **In a store? Do we own it?** + Add → 🔍 (or the button in the offline banner). Scan or type a barcode:
   - It tells you if you or someone else owns that exact pressing, owns a different pressing, or nobody has it. Nothing gets added unless you tap Add it.

@@ -29,7 +29,7 @@ def seed():
         mv('Alien', '1979', artist='Ridley Scott', format='4K UHD', variant='', sealed='yes', genres='Horror, Science Fiction', runtime='117 min', tmdbId='movie:348'),
         mv('Dune: Part Two', '2024', artist='Denis Villeneuve', format='Blu-ray', genres='Science Fiction, Adventure', runtime='167 min'),
         mv('Seven Samurai', '1954', artist='Akira Kurosawa', format='Blu-ray', variant='Criterion', genres='Action, Drama'),
-        mv('Gladiator', '2000', artist='Ridley Scott', format='DVD', genres='Action, Drama'),
+        mv('Gladiator', '2000', artist='Ridley Scott', format='DVD', genres='Action, Drama', coverUrl=''),
         mv('Heat', '1995', artist='Michael Mann', format='4K UHD', variant='Steelbook', genres='Crime, Drama', coverUrl='https://image.tmdb.org/t/p/w780/heat.jpg'),
     ]
 
@@ -166,6 +166,15 @@ def main():
         page.screenshot(path=os.path.join(SHOTS, '04-now-showing.png'))
         page.click('#nowPlaying button:has-text("Undo")'); page.wait_for_selector('#toast.show:has-text("Watch undone")')
         check(True, 'Undo says “Watch undone”')
+
+        print('find on TMDB (unlinked movie)')
+        page.click('.card:has-text("Gladiator")'); page.wait_for_selector('dialog[open] .detail')
+        page.click('dialog button:has-text("Find on TMDB")'); page.wait_for_selector('.result-movie')
+        page.click('.result-movie >> nth=0'); page.wait_for_selector('#toast.show:has-text("Linked to TMDB")')
+        upd = last('update')['record']
+        check(upd['tmdbId'] == 'movie:603' and upd['coverUrl'] == 'https://img.test/matrix-big.svg' and upd['runtime'] == '136 min' and 'artist' not in upd,
+              'Find on TMDB links it and fills only the blanks (poster, runtime), keeping the typed director')
+        page.click('dialog [aria-label=Close]')
 
         print('add: search')
         page.click('#tabs >> text=+ Add'); page.wait_for_selector('.add-wrap')

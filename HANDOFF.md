@@ -98,6 +98,8 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - Offline: sw.js (registered from main.js on https/localhost) precaches the page, stamped js/css/config, zxing, fonts and icons; same-origin GETs are network-first with cache fallback (4 s timeout); cross-origin (API, images) is never intercepted. stamp.py writes the PRECACHE list + cache version into sw.js. state.offline + offlineBanner(); 'online' event reloads. IMPORTANT for tests: every UI test except ui_store_test creates contexts with service_workers='block', because a service worker would fetch the real config.js (live API) past page.route. ui_store_test serves a temp copy with a test config.js.
 - Tests: backend 52 (soft delete/restore/purge, triggers, nightly order/budget/429, snapshot/backup rotation, history, formula guard); tests/ui_safety_test.py, tests/ui_store_test.py (check + offline), tests/structure_test.py.
 
+- 1.7.1 (Mat 2026-11-29: Chris's 708 imported movies had no posters; they were imported before TMDB_TOKEN was set, so no tmdbId): nightlyJob runs matchMovies_ first (≤2 min a night). It links movies without a tmdbId only when normTitle_ is equal and the year is within ±1, fills blanks only, and marks each attempt in valueUpdated (movies don't use it otherwise) so a miss is retried after 30 days. Frontend: details → "🎬 Find on TMDB" (owner, unlinked, TMDB on) → findOnTmdb() in record.js.
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.

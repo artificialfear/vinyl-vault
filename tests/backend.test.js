@@ -850,4 +850,35 @@ test('history: my totals over time + biggest risers/fallers vs about a month ago
   assert.strictEqual(call(ctx, { code: CODE, action: 'history', owner: 'Mat', media: 'movie' }).points.length, 1);
 });
 
+test('nightlyJob links unmatched movies to TMDB on a confident match only, once a month', () => {
+  const ctx = withMembers(env({ TMDB_TOKEN: 'k' }), 'Chris');
+  const search = { 'the burbs': [{ media_type: 'movie', id: 11974, title: "The 'Burbs", release_date: '1989-02-17', poster_path: '/b.jpg' }],
+    'halloween ii': [{ media_type: 'movie', id: 1, title: 'Halloween II', release_date: '1981-10-30' }, { media_type: 'movie', id: 24150, title: 'Halloween II', release_date: '2009-08-28' }],
+    'mystery': [{ media_type: 'movie', id: 9, title: 'Mystery Men', release_date: '1999-08-06' }] };
+  const searches = [];
+  ctx.UrlFetchApp._handler = (url) => {
+    const q = decodeURIComponent((url.match(/query=([^&]*)/) || [])[1] || '');
+    if (/search\/multi/.test(url)) { searches.push(q); return { code: 200, body: { results: search[q.toLowerCase().replace(/'/g, '')] || [] } }; }
+    const id = +url.match(/\/movie\/(\d+)/)[1];
+    return { code: 200, body: { id, title: id === 11974 ? "The 'Burbs" : 'Halloween II', release_date: id === 11974 ? '1989-02-17' : '2009-08-28', runtime: 101, poster_path: '/p' + id + '.jpg',
+      genres: [{ name: 'Comedy' }], production_companies: [{ name: 'Imagine' }], credits: { crew: [{ job: 'Director', name: 'Joe Dante' }] } } };
+  };
+  const burbs = addRec(ctx, 'Chris', { media: 'movie', title: "The 'Burbs", year: '1989', format: 'Blu-ray', label: 'Shout! Factory' }).record.id;
+  const hal = addRec(ctx, 'Chris', { media: 'movie', title: 'Halloween II', year: '2009', format: 'Blu-ray' }).record.id;
+  const myst = addRec(ctx, 'Chris', { media: 'movie', title: 'Mystery', year: '2001' }).record.id;
+  addRec(ctx, 'Chris', { media: 'movie', title: 'Linked', tmdbId: 'movie:5' });
+  const st = vm.runInContext('nightlyJob()', ctx);
+  assert.strictEqual(st.moviesMatched, 2); assert.strictEqual(st.moviesUnmatched, 1);
+  const recs = call(ctx, { code: CODE, action: 'list' }).records;
+  const b = recs.find(r => r.id === burbs), h = recs.find(r => r.id === hal), m = recs.find(r => r.id === myst);
+  assert.strictEqual(b.tmdbId, 'movie:11974'); assert.strictEqual(b.coverUrl, 'https://image.tmdb.org/t/p/w780/p11974.jpg');
+  assert.strictEqual(b.artist, 'Joe Dante'); assert.strictEqual(b.runtime, '101 min'); assert.strictEqual(b.label, 'Shout! Factory', 'typed studio kept');
+  assert.strictEqual(h.tmdbId, 'movie:24150', 'the 2009 remake, not the 1981 film');
+  assert.strictEqual(m.tmdbId, '', 'Mystery ≠ Mystery Men: no guess'); assert.ok(m.valueUpdated, 'attempt recorded');
+  assert.ok(!searches.some(q => /Linked/.test(q)), 'already-linked movies are skipped');
+  const before = searches.length;
+  vm.runInContext('nightlyJob()', ctx);
+  assert.strictEqual(searches.length, before, 'an unmatched movie is not retried the next night');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

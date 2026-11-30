@@ -15,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.7.0';
+var VV_VERSION = '1.7.1';
 
 var SHEETS = {
   records: {
@@ -889,6 +889,11 @@ function nightlyJob() {
       try { backupSheet_(); props.setProperty('LAST_BACKUP', String(Date.now())); status.backup = true; }
       catch (e) { status.backupError = String(e && e.message || e).slice(0, 200); }
     }
+    // Movies with no TMDB link (e.g. imported before the key was set): find posters/details. Up to 2 minutes a night.
+    if (props.getProperty('TMDB_TOKEN')) {
+      var m = matchMovies_(Math.min(started + NIGHTLY_BUDGET_MS, Date.now() + 2 * 60 * 1000));
+      status.moviesMatched = m.matched; status.moviesUnmatched = m.unmatched; status.moviesWaiting = m.waiting;
+    }
     if (props.getProperty('DISCOGS_TOKEN')) {
       var cutoff = Date.now() - REFRESH_EVERY_DAYS * 864e5;
       var due = readRecords_().filter(function (r) {
@@ -915,6 +920,47 @@ function nightlyJob() {
   }
   props.setProperty('NIGHTLY_STATUS', JSON.stringify(status));
   return status;
+}
+
+/** Titles compare without "The", punctuation or "&" vs "and": "The 'Burbs" = "Burbs". */
+function normTitle_(t) {
+  return String(t || '').toLowerCase().replace(/&/g, ' and ').replace(/^\s*(the|a|an)\s+/, '').replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Link movies that have no tmdbId to TMDB, but only on a confident match: same title (ignoring "The"/punctuation)
+ * and a year within 1 (disc years can be off by one). Each movie is tried at most once a month (valueUpdated marks
+ * the attempt; movies don't use it otherwise). Blank fields are filled; nothing the owner typed is overwritten.
+ */
+function matchMovies_(deadline) {
+  var monthAgo = Date.now() - 30 * 864e5, out = { matched: 0, unmatched: 0, waiting: 0 };
+  var todo = readRecords_().filter(function (r) { return r.media === 'movie' && !r.tmdbId && r.title && !(Date.parse(r.valueUpdated) > monthAgo); });
+  for (var i = 0; i < todo.length; i++) {
+    if (Date.now() > deadline) { out.waiting = todo.length - i; break; }
+    var r = todo[i], best = null;
+    try {
+      var want = normTitle_(r.title), y = Number(r.year) || 0;
+      var results = tmdbSearch_(r.title + (y ? ' ' + y : ''));
+      for (var k = 0; k < results.length && !best; k++) {
+        var c = results[k];
+        if (normTitle_(c.title) === want && (!y || !c.year || Math.abs(Number(c.year) - y) <= 1)) best = c;
+      }
+      var det = best ? tmdbDetails_(best.tmdbId) : null;
+      withLock_(function () {
+        var fresh = findRecordRow_(r.id), rec = fresh.record;
+        if (rec.tmdbId) return;
+        if (det) ['tmdbId', 'coverUrl', 'artist', 'runtime', 'genres', 'label', 'year'].forEach(function (f) { if (!rec[f] && det[f]) rec[f] = det[f]; });
+        rec.valueUpdated = nowIso_();
+        writeRecordRow_(fresh.rowIndex, rec);
+      });
+      if (det) out.matched++; else out.unmatched++;
+    } catch (e) {
+      if (/busy|rejected/i.test(e.message)) { out.waiting = todo.length - i; break; }
+      out.unmatched++;
+    }
+    Utilities.sleep(120);
+  }
+  return out;
 }
 
 function nightlyStatus_() {

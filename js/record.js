@@ -195,6 +195,7 @@ function openDetail(id) {
     });
     actions.appendChild(spinBtn);
     actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () { openForm(r.id, r); } }));
+    if (movie && !r.tmdbId && state.tmdb) actions.appendChild(h('button', { class: 'btn', type: 'button', text: '🎬 Find on TMDB', onclick: function () { findOnTmdb(r); } }));
     if (!r.coverUrl) actions.appendChild(h('button', { class: 'btn', type: 'button', text: movie ? '📷 Add a photo' : '📷 Add cover photo', onclick: function () { openForm(r.id, r, { pickPhoto: true }); } }));
     if (r.discogsId && state.discogs && !movie) {
       var valBtn = h('button', { class: 'btn', type: 'button', text: 'Refresh value' });
@@ -253,4 +254,40 @@ function undoSpin(id) {
 function parseTracks(s) {
   if (!s) return [];
   try { var a = JSON.parse(s); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+
+/* Link a movie that has no TMDB match yet: search, pick, and fill the poster/director/runtime/genres (blanks only). */
+function findOnTmdb(r) {
+  var q = h('input', { type: 'search', value: r.title + (r.year ? ' ' + r.year : ''), 'aria-label': 'Movie title' });
+  var list = h('div', { class: 'results' });
+  function search() {
+    clear(list); list.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Searching TMDB…'));
+    api('tmdbSearch', { q: q.value }).then(function (out) {
+      clear(list);
+      if (!out.results.length) { list.appendChild(h('div', { class: 'empty', text: 'No matches. Try fewer words.' })); return; }
+      out.results.forEach(function (c) {
+        var cov = coverEl(c.poster); cov.classList.add('poster');
+        list.appendChild(h('button', { type: 'button', class: 'result result-movie', onclick: function () { link(c); } }, cov,
+          h('div', null, h('div', { class: 'r-title', text: c.title + (c.kind === 'tv' ? ' (TV)' : '') }), h('div', { class: 'r-sub', text: c.year || '' }),
+            c.overview ? h('div', { class: 'r-sub r-overview', text: c.overview }) : null)));
+      });
+      list.appendChild(h('p', { class: 'tmdb-credit small muted', text: 'Movie details and posters from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.' }));
+    }).catch(function (err) { clear(list); list.appendChild(h('div', { class: 'empty', text: err.message })); });
+  }
+  function link(c) {
+    clear(list); list.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Linking…'));
+    api('tmdbDetails', { tmdbId: c.tmdbId }).then(function (out) {
+      var m = out.movie, patch = { tmdbId: m.tmdbId };
+      ['coverUrl', 'artist', 'runtime', 'genres', 'label', 'year'].forEach(function (k) { if (!r[k] && m[k]) patch[k] = m[k]; });
+      return api('update', { owner: state.me, id: r.id, record: patch });
+    }).then(function (out) {
+      upsertLocal(out.record); toast('Linked to TMDB'); openDetail(r.id); render();
+    }).catch(function (err) { toast(err.message, true); search(); });
+  }
+  showModal(h('div', null,
+    h('div', { class: 'modal-head' }, h('div', null, h('h2', { text: 'Find on TMDB' }), h('div', { class: 'sub', text: 'Pick the right movie to add its poster and details.' })),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', text: '✕', onclick: function () { openDetail(r.id); } })),
+    h('form', { class: 'row', onsubmit: function (e) { e.preventDefault(); search(); } }, h('div', { class: 'grow' }, q), h('button', { class: 'btn primary', type: 'submit', text: 'Search' })),
+    list));
+  search();
 }
