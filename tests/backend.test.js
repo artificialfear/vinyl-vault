@@ -946,4 +946,39 @@ test('nightlyJob links unmatched movies to TMDB on a confident match only, once 
   assert.strictEqual(searches.length, before, 'an unmatched movie is not retried the next night');
 });
 
+test('suggestMovieLinks lists candidates (TV shows for series); applyMovieLinks links the picks and removes the tab', () => {
+  const ctx = withMembers(env({ TMDB_TOKEN: 'k' }), 'Chris');
+  const search = {
+    'stranger things': [{ media_type: 'movie', id: 77, title: 'Stranger Things', release_date: '2010-01-01' }, { media_type: 'tv', id: 66732, name: 'Stranger Things', first_air_date: '2016-07-15', poster_path: '/st.jpg' }],
+    'x2: x-men united': [{ media_type: 'movie', id: 36658, title: 'X2', release_date: '2003-04-24' }]
+  };
+  const queries = [];
+  ctx.UrlFetchApp._handler = (url) => {
+    const q = decodeURIComponent((url.match(/query=([^&]*)/) || [])[1] || '');
+    if (/search\/multi/.test(url)) { queries.push(q); return { code: 200, body: { results: search[q.toLowerCase()] || [] } }; }
+    const m = url.match(/\/(movie|tv)\/(\d+)/);
+    return { code: 200, body: m[1] === 'tv'
+      ? { id: +m[2], name: 'Stranger Things', first_air_date: '2016-07-15', number_of_seasons: 5, poster_path: '/st.jpg', created_by: [{ name: 'The Duffer Brothers' }], genres: [{ name: 'Drama' }], networks: [{ name: 'Netflix' }], credits: {} }
+      : { id: +m[2], title: 'X2', release_date: '2003-04-24', runtime: 133, poster_path: '/x2.jpg', genres: [{ name: 'Action' }], production_companies: [{ name: 'Fox' }], credits: { crew: [{ job: 'Director', name: 'Bryan Singer' }] } } };
+  };
+  const st = addRec(ctx, 'Chris', { media: 'movie', title: 'Stranger Things (TV Series) (2016-2025)', format: 'Blu-ray' }).record.id;
+  const x2 = addRec(ctx, 'Chris', { media: 'movie', title: 'X2: X-Men United', format: 'Blu-ray', label: 'Typed Studio' }).record.id;
+  addRec(ctx, 'Chris', { media: 'movie', title: 'Done', tmdbId: 'movie:1' });
+  assert.strictEqual(vm.runInContext('suggestMovieLinks()', ctx), '2 unlinked movies listed in the "Link movies" tab.');
+  assert.ok(queries.includes('Stranger Things'), 'TV Series / years stripped from the search');
+  const tab = ctx.ss.getSheetByName('Link movies')._data;
+  const rowSt = tab.find(r => r[0] === st), rowX2 = tab.find(r => r[0] === x2);
+  assert.strictEqual(rowSt[5], 'tv:66732', 'series prefilled with the TV show, not the film');
+  assert.strictEqual(rowX2[5], '', 'no exact title match: not prefilled');
+  assert.match(rowX2[6], /^movie:36658 · X2 \(2003\)$/);
+  rowX2[5] = 'movie:36658';
+  assert.strictEqual(vm.runInContext('applyMovieLinks()', ctx), 'Linked 2, left 0 unlinked.');
+  assert.strictEqual(ctx.ss.getSheetByName('Link movies'), null, 'tab removed');
+  const recs = call(ctx, { code: CODE, action: 'list' }).records;
+  const a = recs.find(r => r.id === st), b = recs.find(r => r.id === x2);
+  assert.strictEqual(a.tmdbId, 'tv:66732'); assert.ok(a.coverUrl.endsWith('/st.jpg')); assert.strictEqual(a.artist, 'The Duffer Brothers');
+  assert.strictEqual(a.title, 'Stranger Things (TV Series) (2016-2025)', 'title left as typed');
+  assert.strictEqual(b.tmdbId, 'movie:36658'); assert.strictEqual(b.artist, 'Bryan Singer'); assert.strictEqual(b.label, 'Typed Studio', 'typed studio kept');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

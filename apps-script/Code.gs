@@ -15,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.7.3';
+var VV_VERSION = '1.7.4';
 
 var SHEETS = {
   records: {
@@ -1020,6 +1020,70 @@ function matchMovies_(deadline) {
     Utilities.sleep(120);
   }
   return out;
+}
+
+/* ---- Linking leftover movies by hand (1.7.4) — run from the editor ----
+ * 1. suggestMovieLinks(): lists every movie without a tmdbId in a "Link movies" tab, with up to 5 TMDB
+ *    candidates each and a "pick" column (prefilled only on an exact title match).
+ * 2. Check / fill in the pick column (a candidate id like movie:603 or tv:1399; blank = leave unlinked).
+ * 3. applyMovieLinks(): links each picked movie (fills blank fields only) and removes the tab.
+ */
+var LINK_TAB = 'Link movies';
+
+function movieQuery_(title) {
+  return String(title || '').replace(/\s*\((?:TV Series|TV Mini Series)\)/ig, ' ').replace(/\s*\(\d{4}(?:-\d{0,4})?\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function suggestMovieLinks() {
+  var todo = readRecords_().filter(function (r) { return r.media === 'movie' && !r.tmdbId && r.title; });
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var old = ss.getSheetByName(LINK_TAB);
+  if (old) ss.deleteSheet(old);
+  var sh = ss.insertSheet(LINK_TAB);
+  var head = ['id', 'owner', 'title', 'year', 'format', 'pick', 'c1', 'c2', 'c3', 'c4', 'c5'];
+  var rows = todo.map(function (r) {
+    var q = movieQuery_(r.title), tv = /\(TV (Mini )?Series\)/i.test(r.title), results = [];
+    try { results = tmdbSearch_(q + (r.year ? ' ' + r.year : '')); } catch (e) { results = []; }
+    if (tv) results.sort(function (a, b) { return (b.kind === 'tv') - (a.kind === 'tv'); });
+    var want = normTitle_(q), pick = '';
+    results.some(function (c) { if (normTitle_(c.title) === want && (!tv || c.kind === 'tv')) { pick = c.tmdbId; return true; } return false; });
+    var cands = results.slice(0, 5).map(function (c) { return c.tmdbId + ' · ' + c.title + (c.year ? ' (' + c.year + ')' : ''); });
+    while (cands.length < 5) cands.push('');
+    Utilities.sleep(120);
+    return [r.id, r.owner, r.title, r.year, r.format, pick].concat(cands).map(function (v) { return escapeForSheet_(String(v)); });
+  });
+  sh.getRange(1, 1, 1, head.length).setValues([head]);
+  if (rows.length) sh.getRange(2, 1, rows.length, head.length).setValues(rows);
+  var msg = rows.length + ' unlinked movies listed in the "' + LINK_TAB + '" tab.';
+  console.log(msg);
+  return msg;
+}
+
+function applyMovieLinks() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(LINK_TAB);
+  if (!sh) throw new Error('Run suggestMovieLinks first.');
+  var values = sh.getDataRange().getValues(), linked = 0, skipped = 0, failed = [];
+  for (var i = 1; i < values.length; i++) {
+    var id = String(values[i][0] || ''), pick = String(values[i][5] || '').trim();
+    if (!id || !/^(movie|tv):\d+$/.test(pick)) { skipped++; continue; }
+    try {
+      var det = tmdbDetails_(pick);
+      withLock_(function () {
+        var fresh = findRecordRow_(id), rec = fresh.record;
+        if (rec.tmdbId) return;
+        ['tmdbId', 'coverUrl', 'artist', 'runtime', 'genres', 'label', 'year'].forEach(function (f) { if (!rec[f] && det[f]) rec[f] = det[f]; });
+        rec.updatedAt = nowIso_();
+        writeRecordRow_(fresh.rowIndex, rec);
+      });
+      linked++;
+    } catch (e) { failed.push(values[i][2] + ': ' + e.message); }
+    Utilities.sleep(120);
+  }
+  if (!failed.length) ss.deleteSheet(sh);
+  var msg = 'Linked ' + linked + ', left ' + skipped + ' unlinked' + (failed.length ? '. Failed (tab kept): ' + failed.join('; ') : '.');
+  console.log(msg);
+  return msg;
 }
 
 function nightlyStatus_() {
