@@ -1,8 +1,11 @@
 # Changelog
 
+## 1.13.3 — 2026-11-29 (backend 1.7.3)
+- Single adds, edits, deletes and plays can't double up either. When a slow connection resends a save, the server recognises it and saves it once. Adding a real second copy still works.
+
 ## 1.13.2 — 2026-11-29 (backend 1.7.2)
 - Imports can't double up any more. If the same batch reaches the server twice (a retried connection or a second tap), it's only saved once, and the message says how many were already in your collection.
-- Removed 100 movies that Chris's import had saved twice. They're in his Recently deleted list for 30 days.
+- Removed duplicates saved twice by mistake: 100 of Chris's movies from his import, plus 1 of his records and 2 of Amanda's that were added twice within a minute. All are in each person's Recently deleted list for 30 days.
 
 ## 1.13.1 — 2026-11-29 (backend 1.7.1)
 - Movies imported without posters (before movie search was switched on) now get matched to TMDB automatically by the nightly update: poster, director, runtime and genres. It only links a movie when the title matches exactly and the year is within one, so it doesn't guess.

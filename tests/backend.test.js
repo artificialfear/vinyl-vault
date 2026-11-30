@@ -466,6 +466,28 @@ test('bulkAdd: the same batch sent twice is written once', () => {
   assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.length, 4);
 });
 
+test('a resent save (same reqId) is applied once; a new tap (new reqId) is applied again', () => {
+  const ctx = withMembers(env(), 'Amanda');
+  const req = { code: CODE, action: 'add', owner: 'Amanda', record: { artist: 'Quarterflash', title: 'Quarterflash' }, reqId: 'a1b2c3d4-0001' };
+  const first = call(ctx, req);
+  const again = call(ctx, JSON.parse(JSON.stringify(req)));
+  assert.ok(first.ok && again.ok);
+  assert.strictEqual(again.record.id, first.record.id, 'resend gets the first answer');
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.length, 1);
+  assert.ok(call(ctx, Object.assign({}, req, { reqId: 'a1b2c3d4-0002' })).ok);
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.length, 2, 'a real second copy still goes in');
+  assert.ok(call(ctx, Object.assign({}, req, { reqId: undefined })).ok, 'older apps without reqId still work');
+  // plays: a resent spin counts once
+  const id = first.record.id;
+  call(ctx, { code: CODE, action: 'spin', owner: 'Amanda', id, reqId: 'spin-000001' });
+  call(ctx, { code: CODE, action: 'spin', owner: 'Amanda', id, reqId: 'spin-000001' });
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.find(r => r.id === id).spins, 1);
+  // a failed save isn't remembered, so retrying it can still succeed
+  const bad = { code: CODE, action: 'add', owner: 'Amanda', record: { artist: '', title: '' }, reqId: 'bad-0000001' };
+  assert.ok(!call(ctx, bad).ok);
+  assert.ok(call(ctx, Object.assign({}, bad, { record: { artist: 'A', title: 'B' } })).ok);
+});
+
 test('removeImportDuplicates moves a twice-written batch to Deleted, keeps real second copies', () => {
   const ctx = withMembers(env(), 'Chris', 'Mat');
   const batch = [{ media: 'movie', title: 'Godzilla', year: '2014', format: 'Blu-ray' }, { media: 'movie', title: 'The Goonies', year: '1985', format: 'Blu-ray' }];

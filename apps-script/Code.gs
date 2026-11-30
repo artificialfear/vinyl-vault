@@ -15,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.7.2';
+var VV_VERSION = '1.7.3';
 
 var SHEETS = {
   records: {
@@ -95,29 +95,29 @@ function handle_(req) {
     case 'list':
       return { ok: true, members: readMembers_(), records: readRecords_(), discogs: !!props.getProperty('DISCOGS_TOKEN'), tmdb: !!props.getProperty('TMDB_TOKEN'), nightly: nightlyStatus_() };
     case 'addMember':
-      return withLock_(function () { return addMember_(req.name); });
+      return once_(req, function () { return addMember_(req.name); });
     case 'add':
-      return withLock_(function () { return addRecord_(req.owner, req.record); });
+      return once_(req, function () { return addRecord_(req.owner, req.record); });
     case 'bulkAdd':
       return withLock_(function () { return bulkAdd_(req.owner, req.records); });
     case 'update':
-      return withLock_(function () { return updateRecord_(req.owner, req.id, req.record); });
+      return once_(req, function () { return updateRecord_(req.owner, req.id, req.record); });
     case 'uploadCover':
       return uploadCover_(req.owner, req.data, req.mime);
     case 'delete':
-      return withLock_(function () { return deleteRecord_(req.owner, req.id); });
+      return once_(req, function () { return deleteRecord_(req.owner, req.id); });
     case 'deleted':
       return { ok: true, records: deletedFor_(req.owner) };
     case 'restore':
-      return withLock_(function () { return restoreRecord_(req.owner, req.id); });
+      return once_(req, function () { return restoreRecord_(req.owner, req.id); });
     case 'history':
       return historyFor_(req.owner, req.media);
     case 'spin':
-      return withLock_(function () { return spinRecord_(req.owner, req.id); });
+      return once_(req, function () { return spinRecord_(req.owner, req.id); });
     case 'myPlays':
       return { ok: true, plays: myPlays_(req.owner) };
     case 'unspin':
-      return withLock_(function () { return unspinRecord_(req.owner, req.id); });
+      return once_(req, function () { return unspinRecord_(req.owner, req.id); });
     case 'discogsSearch':
       return { ok: true, results: discogsSearch_(req.q, req.mode, req.fields) };
     case 'discogsCollection':
@@ -1134,6 +1134,23 @@ function readTable_(key) {
     var o = {};
     headers.forEach(function (h, i) { o[h] = row[i]; });
     return o;
+  });
+}
+
+/**
+ * 1.7.3: a save the app sends carries a reqId (new for every tap). If the same request reaches us twice
+ * (the connection resent it after a slow response), the second gets the first's answer and changes nothing.
+ * Checked inside the lock, so a resend that arrives while the first is still saving waits for it.
+ */
+function once_(req, fn) {
+  var id = typeof req.reqId === 'string' && /^[\w-]{8,64}$/.test(req.reqId) ? 'req:' + req.reqId : '';
+  return withLock_(function () {
+    var cache = id ? CacheService.getScriptCache() : null;
+    var seen = cache && cache.get(id);
+    if (seen) return JSON.parse(seen);
+    var out = fn();
+    if (cache) { var text = JSON.stringify(out); if (text.length < 90000) cache.put(id, text, 60 * 60); }
+    return out;
   });
 }
 

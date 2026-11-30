@@ -102,6 +102,9 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 
 - 1.7.2 (Mat 2026-11-29): Chris's import had one 100-row batch written twice, 16s apart (Records rows 414–513 = 314–413; cause unknown — the client doesn't retry, so likely a network-level resend or re-tap). bulkAdd_ now keys each batch by SHA-256 of owner + JSON(records) in CacheService (6h) inside the lock; a repeat returns the already-written rows with repeated:true and writes nothing. Client (add.js importRows) counts repeats as "already in your collection". Editor function removeImportDuplicates() soft-deletes rows identical (except id/addedAt/updatedAt/valueUpdated) to an earlier same-owner row added 1s–10min before it; same-batch copies and far-apart copies are kept as real second copies.
 
+- Cleanup run 2026-11-29 20:45: removeImportDuplicates moved 103 rows: Chris's 100 movies (batch 20:52:56, a resend of batch 3: batches ran ~3s apart, that one took 16s and was written twice; nothing missing) + Chris "Contamination" LP (70s apart) + Amanda "I Love My Music" and "Quarterflash" (16s apart each). Movies now 608, 576 linked.
+- 1.7.3: the 16s pattern on single adds too → once_(req, fn): every save the app sends (addMember/add/update/delete/restore/spin/unspin) has a fresh reqId (core.js api()); the server caches the response by reqId for 1h inside the lock, a resend gets the cached answer. Errors aren't cached. No reqId (old cached app) = old behaviour.
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.

@@ -33,6 +33,7 @@ def make_barcode_video():
 
 BARCODE, Y4M = make_barcode_video()
 CALLS = []
+REQ_IDS = []
 
 COLLECTION = [
     [{'discogsId': '901', 'artist': 'Fleetwood Mac', 'title': 'Rumours', 'year': '1977', 'label': 'Warner Bros. Records', 'catno': 'BSK 3010',
@@ -51,6 +52,8 @@ def cand(i, artist, album, year='1979', catno='X-1'):
 
 def handle(body):
     CALLS.append(body.get('action'))
+    if body.get('reqId'):
+        REQ_IDS.append((body.get('action'), body['reqId']))
     a = body.get('action')
     if body.get('code') == CODE:
         if a == 'discogsSearch':
@@ -143,6 +146,9 @@ def main():
         added = [r for r in base.DB['records'] if r['title'] == 'Leviathan']
         check(len(added) == 1, 'barcode %s decoded and the single match was quick-added' % BARCODE)
         check(added and added[0]['shelf'] == 'Crate Q' and added[0]['mediaGrade'] == 'NM', 'quick-add applied default shelf + grade')
+        adds = [r for a, r in REQ_IDS if a == 'add']
+        check(len(adds) >= 1 and len(set(r for a, r in REQ_IDS)) == len(REQ_IDS), 'saves carry a fresh reqId each time (resends are ignored server-side)')
+        check(not any(a in ('discogsSearch', 'list') for a, r in REQ_IDS), 'lookups do not carry a reqId')
         page.wait_for_selector('dialog[open] video', timeout=5000)
         check(True, 'scanner reopened for the next record')
         page.screenshot(path=os.path.join(SHOTS, '14-scan-added.png'))

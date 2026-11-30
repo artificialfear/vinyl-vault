@@ -3,7 +3,7 @@
  * see HANDOFF.md "Code layout". Never innerHTML with data. */
 'use strict';
 
-var APP_VERSION = '1.13.2';
+var APP_VERSION = '1.13.3';
 var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
 var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
 var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',
@@ -151,8 +151,17 @@ function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '
 
 /* ---------------- API ---------------- */
 
+// Saves get a fresh id per call so the server can ignore a resent copy of the same request (1.13.3).
+var ONCE_ACTIONS = { addMember: 1, add: 1, update: 1, delete: 1, restore: 1, spin: 1, unspin: 1 };
+
+function newReqId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
 function api(action, data) {
   var body = Object.assign({ action: action, code: state.code }, data || {});
+  if (ONCE_ACTIONS[action]) body.reqId = newReqId();
   return fetch(API_URL, { method: 'POST', body: JSON.stringify(body) })
     .then(function (res) {
       if (!res.ok) throw new Error('Server error (' + res.status + ').');
