@@ -1046,7 +1046,8 @@ function suggestMovieLinks() {
     try { results = tmdbSearch_(q + (r.year ? ' ' + r.year : '')); } catch (e) { results = []; }
     if (tv) results.sort(function (a, b) { return (b.kind === 'tv') - (a.kind === 'tv'); });
     var want = normTitle_(q), pick = '';
-    results.some(function (c) { if (normTitle_(c.title) === want && (!tv || c.kind === 'tv')) { pick = c.tmdbId; return true; } return false; });
+    var y = Number(r.year) || 0;
+    results.some(function (c) { if (normTitle_(c.title) === want && (!tv || c.kind === 'tv') && (tv || !y || !c.year || Math.abs(Number(c.year) - y) <= 1)) { pick = c.tmdbId; return true; } return false; });
     var cands = results.slice(0, 5).map(function (c) { return c.tmdbId + ' · ' + c.title + (c.year ? ' (' + c.year + ')' : ''); });
     while (cands.length < 5) cands.push('');
     Utilities.sleep(120);

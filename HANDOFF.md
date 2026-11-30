@@ -108,6 +108,7 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 - Deployed: backend 1.7.1 = Version 9, 1.7.2 = Version 10, 1.7.3 = Version 11 (same deployment ID); /exec reports 1.7.3.
 
 - 1.7.4 (editor-only tools, 2026-11-30): suggestMovieLinks() lists unlinked movies with 5 TMDB candidates in a temporary "Link movies" tab (pick prefilled only on exact title; "(TV Series) (years)" stripped and TV results preferred); fill/fix the pick column; applyMovieLinks() links picks (blank fields only, title kept as typed) and deletes the tab. Web app behaviour unchanged, so 1.7.4 was saved in the editor without a new deployment version.
+- 2026-11-30: ran suggestMovieLinks/applyMovieLinks for Chris's last 32 (picks reviewed by hand: Drácula = Spanish 1931 version movie:39259, Super = James Gunn movie:45132, Autómata = movie:262543, The Toxic Avenger (2023) = remake movie:338969). All 608 movies now linked with posters. Suggest prefill now also requires year ±1 (Autómata had prefilled a 2020 film). Editor code = 1.7.4 (commit after e15f246); web app deployment still Version 11 (1.7.3) — fine, app behaviour identical.
 
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.

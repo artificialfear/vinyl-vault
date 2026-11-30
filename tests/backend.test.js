@@ -950,7 +950,8 @@ test('suggestMovieLinks lists candidates (TV shows for series); applyMovieLinks 
   const ctx = withMembers(env({ TMDB_TOKEN: 'k' }), 'Chris');
   const search = {
     'stranger things': [{ media_type: 'movie', id: 77, title: 'Stranger Things', release_date: '2010-01-01' }, { media_type: 'tv', id: 66732, name: 'Stranger Things', first_air_date: '2016-07-15', poster_path: '/st.jpg' }],
-    'x2: x-men united': [{ media_type: 'movie', id: 36658, title: 'X2', release_date: '2003-04-24' }]
+    'x2: x-men united': [{ media_type: 'movie', id: 36658, title: 'X2', release_date: '2003-04-24' }],
+    'autómata': [{ media_type: 'movie', id: 1039970, title: 'Autómata', release_date: '2020-01-01' }]
   };
   const queries = [];
   ctx.UrlFetchApp._handler = (url) => {
@@ -963,16 +964,18 @@ test('suggestMovieLinks lists candidates (TV shows for series); applyMovieLinks 
   };
   const st = addRec(ctx, 'Chris', { media: 'movie', title: 'Stranger Things (TV Series) (2016-2025)', format: 'Blu-ray' }).record.id;
   const x2 = addRec(ctx, 'Chris', { media: 'movie', title: 'X2: X-Men United', format: 'Blu-ray', label: 'Typed Studio' }).record.id;
+  const au = addRec(ctx, 'Chris', { media: 'movie', title: 'Autómata', year: '2014', format: 'Blu-ray' }).record.id;
   addRec(ctx, 'Chris', { media: 'movie', title: 'Done', tmdbId: 'movie:1' });
-  assert.strictEqual(vm.runInContext('suggestMovieLinks()', ctx), '2 unlinked movies listed in the "Link movies" tab.');
+  assert.strictEqual(vm.runInContext('suggestMovieLinks()', ctx), '3 unlinked movies listed in the "Link movies" tab.');
   assert.ok(queries.includes('Stranger Things'), 'TV Series / years stripped from the search');
   const tab = ctx.ss.getSheetByName('Link movies')._data;
   const rowSt = tab.find(r => r[0] === st), rowX2 = tab.find(r => r[0] === x2);
   assert.strictEqual(rowSt[5], 'tv:66732', 'series prefilled with the TV show, not the film');
   assert.strictEqual(rowX2[5], '', 'no exact title match: not prefilled');
+  assert.strictEqual(tab.find(r => r[0] === au)[5], '', 'same title but a different year: not prefilled');
   assert.match(rowX2[6], /^movie:36658 · X2 \(2003\)$/);
   rowX2[5] = 'movie:36658';
-  assert.strictEqual(vm.runInContext('applyMovieLinks()', ctx), 'Linked 2, left 0 unlinked.');
+  assert.strictEqual(vm.runInContext('applyMovieLinks()', ctx), 'Linked 2, left 1 unlinked.');
   assert.strictEqual(ctx.ss.getSheetByName('Link movies'), null, 'tab removed');
   const recs = call(ctx, { code: CODE, action: 'list' }).records;
   const a = recs.find(r => r.id === st), b = recs.find(r => r.id === x2);
