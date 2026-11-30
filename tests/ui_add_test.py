@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_test as base  # reuse mock DB, records and helpers
+BATCHES = {}
 
 ROOT, SHOTS, API, CODE = base.ROOT, base.SHOTS, base.API, base.CODE
 FIX = '/tmp/vv-fixtures'
@@ -67,12 +68,16 @@ def handle(body):
             page = int(body.get('page', 1))
             return {'ok': True, 'items': COLLECTION[page - 1], 'nonVinyl': 1 if page == 1 else 0, 'page': page, 'pages': 2, 'total': 3}
         if a == 'bulkAdd':
+            key = json.dumps([body['owner'], body['records']], sort_keys=True)
+            if key in BATCHES:  # like the real backend (1.7.2): a repeated batch isn't written again
+                return {'ok': True, 'records': [r for r in base.DB['records'] if r['id'] in BATCHES[key]], 'skipped': 0, 'repeated': True}
             out = []
             for rec in body['records']:
                 r = base.rec(body['owner'], '', '', '')
                 r.update(rec)
                 base.DB['records'].append(r)
                 out.append(r)
+            BATCHES[key] = [r['id'] for r in out]
             return {'ok': True, 'records': out, 'skipped': 0}
         if a == 'refreshValue':
             r = next(x for x in base.DB['records'] if x['id'] == body['id'])
@@ -274,6 +279,17 @@ def main():
         check(any(r['title'] == 'Mystery Tape' and not r['discogsId'] for r in base.DB['records']), 'unmatched row imported as typed')
         check(len(base.DB['records']) == start + 5, 'record count adds up (2 Discogs + 3 CSV)')
         page.wait_for_selector('#toast.show:has-text("Done.")', timeout=20000)
+
+        # ---- the same batch imported twice is only added once (1.13.2)
+        print('repeated batch')
+        before = len(base.DB['records'])
+        page.evaluate("importRows({ shelf: '', rows: [{ include: true, pick: -1, rec: { artist: 'Twice', title: 'Sent' } }] }); 0")
+        page.wait_for_selector('#toast.show:has-text("Imported 1 record")')
+        page.evaluate("importRows({ shelf: '', rows: [{ include: true, pick: -1, rec: { artist: 'Twice', title: 'Sent' } }] }); 0")
+        page.wait_for_selector('#toast.show:has-text("1 were already in your collection")')
+        check('Imported 0 records' in page.inner_text('#toast'), 'repeat says nothing new was imported')
+        check(len(base.DB['records']) == before + 1, 'repeated batch not written twice')
+        check(page.evaluate("state.records.filter(function (r) { return r.title === 'Sent'; }).length") == 1, 'app shows one copy')
 
         # ---- More menu
         page.click('.more-btn')

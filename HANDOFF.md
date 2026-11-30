@@ -100,6 +100,8 @@ Family vinyl collection tracker. Static frontend on GitHub Pages (artificialfear
 
 - 1.7.1 (Mat 2026-11-29: Chris's 708 imported movies had no posters; they were imported before TMDB_TOKEN was set, so no tmdbId): nightlyJob runs matchMovies_ first (≤2 min a night). It links movies without a tmdbId only when normTitle_ is equal and the year is within ±1, fills blanks only, and marks each attempt in valueUpdated (movies don't use it otherwise) so a miss is retried after 30 days. Frontend: details → "🎬 Find on TMDB" (owner, unlinked, TMDB on) → findOnTmdb() in record.js.
 
+- 1.7.2 (Mat 2026-11-29): Chris's import had one 100-row batch written twice, 16s apart (Records rows 414–513 = 314–413; cause unknown — the client doesn't retry, so likely a network-level resend or re-tap). bulkAdd_ now keys each batch by SHA-256 of owner + JSON(records) in CacheService (6h) inside the lock; a repeat returns the already-written rows with repeated:true and writes nothing. Client (add.js importRows) counts repeats as "already in your collection". Editor function removeImportDuplicates() soft-deletes rows identical (except id/addedAt/updatedAt/valueUpdated) to an earlier same-owner row added 1s–10min before it; same-batch copies and far-apart copies are kept as real second copies.
+
 ## Security notes
 - The repo is public; nothing secret lives in it. The API URL isn't secret.
 - Formula injection: text starting with = + - @ is prefixed with ' before writing, and the apostrophe is stripped on read.

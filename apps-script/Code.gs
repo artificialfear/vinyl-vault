@@ -15,7 +15,7 @@
  *   Plays   – listening log (one row per spin)
  */
 
-var VV_VERSION = '1.7.1';
+var VV_VERSION = '1.7.2';
 
 var SHEETS = {
   records: {
@@ -292,6 +292,17 @@ function bulkAdd_(owner, inputs) {
   owner = requireMember_(owner);
   if (!Array.isArray(inputs) || !inputs.length) throw new Error('Nothing to import.');
   if (inputs.length > MAX_BULK) throw new Error('Import at most ' + MAX_BULK + ' records at a time.');
+  // 1.7.2: the same batch arriving twice (a retried request, a second tap) is only written once.
+  // Key = hash of owner + the batch's exact content; remembered for 6 hours. Runs inside withLock_,
+  // so a repeat that arrives while the first is still writing waits and then finds the key.
+  var batchKey = 'bulk:' + digest_(owner + '\n' + JSON.stringify(inputs));
+  var cache = CacheService.getScriptCache();
+  var seen = cache.get(batchKey);
+  if (seen) {
+    var ids = {};
+    JSON.parse(seen).forEach(function (id) { ids[id] = true; });
+    return { ok: true, records: readRecords_().filter(function (r) { return ids[r.id]; }), skipped: 0, repeated: true };
+  }
   var headers = SHEETS.records.headers;
   var now = nowIso_();
   var added = [];
@@ -310,7 +321,55 @@ function bulkAdd_(owner, inputs) {
     var sh = sheet_('records');
     sh.getRange(sh.getLastRow() + 1, 1, rows.length, headers.length).setValues(rows);
   }
+  cache.put(batchKey, JSON.stringify(added.map(function (r) { return r.id; })), 6 * 60 * 60);
   return { ok: true, records: added, skipped: skipped };
+}
+
+function digest_(text) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8)
+    .map(function (b) { return ((b + 256) % 256).toString(16); }).map(function (h) { return h.length < 2 ? '0' + h : h; }).join('');
+}
+
+/**
+ * Run from the editor (1.7.2). Moves import duplicates to the Deleted tab (restorable for 30 days):
+ * rows of the same owner identical in every field except id/addedAt/updatedAt/valueUpdated, whose
+ * addedAt differs from the kept copy's by at most 10 minutes (a batch written twice). Two copies
+ * added in the same batch, or at different times, are treated as genuinely owning two and kept.
+ */
+function removeImportDuplicates() {
+  return withLock_(function () {
+    var sh = sheet_('records');
+    var headers = SHEETS.records.headers;
+    var skip = { id: 1, addedAt: 1, updatedAt: 1, valueUpdated: 1 };
+    var values = sh.getDataRange().getValues();
+    var head = values[0];
+    var kept = {}, drop = [];
+    for (var i = 1; i < values.length; i++) {
+      var row = values[i];
+      var rec = {};
+      head.forEach(function (h, j) { rec[h] = row[j]; });
+      if (!rec.id) continue;
+      var sig = head.map(function (h, j) { return skip[h] ? '' : String(row[j]); }).join('\u0001');
+      var t = Date.parse(rec.addedAt instanceof Date ? rec.addedAt.toISOString() : rec.addedAt);
+      var first = kept[sig];
+      if (first && first.t !== t && Math.abs(t - first.t) <= 10 * 60 * 1000) drop.push({ rowIndex: i + 1, rec: rec });
+      else if (!first) kept[sig] = { t: t };
+    }
+    if (drop.length) {
+      var now = nowIso_();
+      var del = sheet_('deleted');
+      var out = drop.map(function (d) {
+        var r = { deletedAt: now };
+        headers.forEach(function (h) { r[h] = d.rec[h]; });
+        return SHEETS.deleted.headers.map(function (h) { return r[h] === undefined ? '' : escapeForSheet_(r[h] instanceof Date ? r[h].toISOString() : r[h]); });
+      });
+      del.getRange(del.getLastRow() + 1, 1, out.length, SHEETS.deleted.headers.length).setValues(out);
+      drop.slice().reverse().forEach(function (d) { sh.deleteRow(d.rowIndex); });
+    }
+    var summary = 'Moved ' + drop.length + ' duplicate' + (drop.length === 1 ? '' : 's') + ' to the Deleted tab.';
+    console.log(summary);
+    return summary;
+  });
 }
 
 function updateRecord_(owner, id, input) {

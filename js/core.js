@@ -3,7 +3,7 @@
  * see HANDOFF.md "Code layout". Never innerHTML with data. */
 'use strict';
 
-var APP_VERSION = '1.13.1';
+var APP_VERSION = '1.13.2';
 var API_URL = (window.VV_CONFIG && window.VV_CONFIG.API_URL) || '';
 var GRADES = ['', 'M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P', 'Sealed', 'Generic', 'No Cover'];
 var GRADE_LABELS = { '': '—', M: 'M (Mint)', NM: 'NM (Near Mint)', 'VG+': 'VG+ (Very Good Plus)', VG: 'VG (Very Good)',

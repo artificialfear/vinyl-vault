@@ -927,12 +927,14 @@ function importRows(R) {
   var recs = picked.map(function (r) { return reviewRowToRecord(r, R.shelf); });
   R.importing = true;
   render();
-  var added = [], skipped = 0, chunks = [];
+  var added = [], skipped = 0, already = 0, chunks = [];
   for (var i = 0; i < recs.length; i += 100) chunks.push(recs.slice(i, i + 100));
   chunks.reduce(function (p, chunk) {
     return p.then(function () {
       return api('bulkAdd', { owner: state.me, records: chunk }).then(function (out) {
-        out.records.forEach(function (r) { upsertLocal(r); added.push(r); });
+        out.records.forEach(function (r) { upsertLocal(r); });
+        // 1.13.2: the server recognised this batch as one it already saved — nothing new was added.
+        if (out.repeated) already += out.records.length; else Array.prototype.push.apply(added, out.records);
         skipped += out.skipped || 0;
       });
     });
@@ -941,7 +943,8 @@ function importRows(R) {
     if (state.add.imp) { state.add.imp.csv = null; state.add.imp.discogs = null; }
     setView('mine');
     var movieImport = added.length && added[0].media === 'movie';
-    toast('Imported ' + added.length + (movieImport ? ' movie' : ' record') + (added.length === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped)' : ''));
+    toast('Imported ' + added.length + (movieImport ? ' movie' : ' record') + (added.length === 1 ? '' : 's') + (skipped ? ' (' + skipped + ' skipped)' : '') +
+      (already ? ' · ' + already + ' were already in your collection' : ''));
     if (movieImport) {
       var tm = added.filter(function (r) { return r.tmdbId; }).map(function (r) { return r.id; });
       if (tm.length && state.tmdb) startBulkUpdate(tm, 'Getting directors, runtimes and genres', fillMovieDetails, 250);

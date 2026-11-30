@@ -112,7 +112,10 @@ function makeEnv(props) {
       };
     })(),
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
-    Utilities: { sleep: ms => { ctx._clock += ms; }, getUuid: () => crypto.randomUUID(), base64Decode: b => Array.from(Buffer.from(b, 'base64')), newBlob: (bytes, mime, name) => ({ bytes, mime, name }) },
+    CacheService: (function () { const m = {}; return { _m: m, getScriptCache: () => ({ get: k => (k in m ? m[k] : null), put: (k, v) => { assert.ok(v.length < 100000, 'cache value too big'); m[k] = v; } }) }; })(),
+    Utilities: { DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
+      computeDigest: (alg, text) => Array.from(crypto.createHash('sha256').update(text, 'utf8').digest()).map(b => (b > 127 ? b - 256 : b)),
+      sleep: ms => { ctx._clock += ms; }, getUuid: () => crypto.randomUUID(), base64Decode: b => Array.from(Buffer.from(b, 'base64')), newBlob: (bytes, mime, name) => ({ bytes, mime, name }) },
     ContentService: {
       MimeType: { JSON: 'json' },
       createTextOutput(s) { return { _s: s, setMimeType() { return this; }, getContent() { return this._s; } }; }
@@ -445,6 +448,46 @@ test('bulkAdd writes all rows in one go, skips incomplete ones', () => {
   assert.deepStrictEqual(all.map(r => r.title), ['Row', 'One', 'Three']);
   assert.ok(all.every(r => r.owner === 'Mat' && r.id));
   assert.match(call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Mat', records: new Array(201).fill({ artist: 'x', title: 'y' }) }).error, /at most 200/);
+});
+
+test('bulkAdd: the same batch sent twice is written once', () => {
+  const ctx = withMembers(env(), 'Chris');
+  const batch = [{ media: 'movie', title: 'The Goonies', year: '1985', format: 'Blu-ray' }, { media: 'movie', title: 'Dune', year: '2021', format: 'Blu-ray' }];
+  const a = call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: batch });
+  assert.ok(a.ok, a.error);
+  const b = call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: JSON.parse(JSON.stringify(batch)) });
+  assert.ok(b.ok, b.error);
+  assert.strictEqual(b.repeated, true);
+  assert.deepStrictEqual(b.records.map(r => r.id).sort(), a.records.map(r => r.id).sort(), 'returns the rows already written');
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.length, 2);
+  // A different batch (or the same batch for someone else) still goes in.
+  const c = call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: [batch[0], { media: 'movie', title: 'Alien', format: 'Blu-ray' }] });
+  assert.ok(!c.repeated && c.records.length === 2);
+  assert.strictEqual(call(ctx, { code: CODE, action: 'list' }).records.length, 4);
+});
+
+test('removeImportDuplicates moves a twice-written batch to Deleted, keeps real second copies', () => {
+  const ctx = withMembers(env(), 'Chris', 'Mat');
+  const batch = [{ media: 'movie', title: 'Godzilla', year: '2014', format: 'Blu-ray' }, { media: 'movie', title: 'The Goonies', year: '1985', format: 'Blu-ray' }];
+  call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: batch });
+  call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: [batch[0], batch[1], { media: 'movie', title: 'x' }] }); // differs → written
+  call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Chris', records: [{ media: 'movie', title: 'Twins', format: 'DVD' }, { media: 'movie', title: 'Twins', format: 'DVD' }] }); // same batch: two copies
+  call(ctx, { code: CODE, action: 'bulkAdd', owner: 'Mat', records: batch }); // someone else's
+  addRec(ctx, 'Chris', { media: 'movie', title: 'Alien', format: 'Blu-ray' });
+  addRec(ctx, 'Chris', { media: 'movie', title: 'Alien', format: 'Blu-ray' });
+  const sh = ctx.ss.getSheetByName('Records');
+  const h = sh._data[0], at = h.indexOf('addedAt'), ti = h.indexOf('title');
+  const stamp = ['', '2026-11-29T20:52:40.000Z', '2026-11-29T20:52:40.000Z', '2026-11-29T20:52:56.000Z', '2026-11-29T20:52:56.000Z', '2026-11-29T20:52:56.000Z',
+    '2026-11-29T20:53:10.000Z', '2026-11-29T20:53:10.000Z', '2026-11-29T20:53:20.000Z', '2026-11-29T20:53:20.000Z', '2026-11-01T10:00:00.000Z', '2026-11-29T21:00:00.000Z'];
+  sh._data.forEach((row, i) => { if (i) row[at] = stamp[i]; });
+  const msg = vm.runInContext('removeImportDuplicates()', ctx);
+  assert.strictEqual(msg, 'Moved 2 duplicates to the Deleted tab.');
+  const left = call(ctx, { code: CODE, action: 'list' }).records;
+  assert.deepStrictEqual(left.filter(r => r.owner === 'Chris').map(r => r.title), ['Godzilla', 'The Goonies', 'x', 'Twins', 'Twins', 'Alien', 'Alien']);
+  assert.strictEqual(left.filter(r => r.owner === 'Mat').length, 2);
+  const del = call(ctx, { code: CODE, action: 'deleted', owner: 'Chris' }).records;
+  assert.deepStrictEqual(del.map(r => r.title).sort(), ['Godzilla', 'The Goonies']);
+  assert.strictEqual(vm.runInContext('removeImportDuplicates()', ctx), 'Moved 0 duplicates to the Deleted tab.');
 });
 
 test('discogsCollection maps vinyl items, grades and notes', () => {
